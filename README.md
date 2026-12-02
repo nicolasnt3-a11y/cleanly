@@ -38,7 +38,7 @@ sans votre confirmation.
 - **Démarrage** : activation ou désactivation des programmes lancés à l'ouverture de session.
 - **Protection** : état du pare-feu, de l'antivirus, du chiffrement du disque et des mises à jour.
 - **Assistant IA (facultatif)** : avis sur les éléments à supprimer, via votre propre clé
-  Anthropic ou OpenAI.
+  Anthropic, OpenAI ou Google Gemini.
 - Interface en français, thème clair/sombre, animations respectant « réduire les animations ».
 
 ## Garanties de sécurité

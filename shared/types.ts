@@ -396,7 +396,7 @@ export interface ProtectionReport {
 
 /* ─────────────────────────── Assistant IA ─────────────────────────── */
 
-export type AiProvider = 'anthropic' | 'openai';
+export type AiProvider = 'anthropic' | 'openai' | 'google';
 export type AiVerdictKind = 'safe' | 'review' | 'keep';
 
 /**
@@ -440,9 +440,9 @@ export type MotionPreference = 'system' | 'reduced' | 'full';
 export interface Settings {
   aiProvider: AiProvider | null;
   /** Modèle choisi par fournisseur (null = défaut recommandé). */
-  aiModel: { anthropic: string | null; openai: string | null };
+  aiModel: { anthropic: string | null; openai: string | null; google: string | null };
   /** Indique seulement la présence d'une clé : la clé elle-même ne quitte jamais le main. */
-  hasApiKey: { anthropic: boolean; openai: boolean };
+  hasApiKey: { anthropic: boolean; openai: boolean; google: boolean };
   /** false si safeStorage n'est pas disponible (la clé ne pourra pas être enregistrée). */
   encryptionAvailable: boolean;
   motion: MotionPreference;
@@ -475,29 +475,18 @@ export interface TestApiKeyResult {
   message: string;
 }
 
-/* ─────────────────────── Retour d'expérience & soutien ─────────────────────── */
+/* ─────────────────────────── Mises à jour ─────────────────────────── */
 
-export interface FeedbackRequest {
-  kind: 'bug' | 'idea' | 'praise' | 'other';
-  message: string;
-  /** Adresse facultative pour être recontacté. */
-  email?: string;
-  /** Joindre la version de l'app et de l'OS (aucune donnée de fichier). */
-  includeDiagnostics: boolean;
-}
-
-export interface FeedbackResult {
-  /** Comment le retour a été transmis (ouverture d'un formulaire HTTPS dans le navigateur). */
-  delivered: 'browser';
-  message: string;
-}
-
-export interface TipOption {
-  id: string;
-  label: string;
-  description: string;
-  /** URL HTTPS ouverte dans le navigateur système. */
-  url: string;
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  /** URL HTTPS de téléchargement (installateur adapté à l'OS, ou page de la release). */
+  downloadUrl: string;
+  /** URL HTTPS de la page GitHub de la release. */
+  releaseUrl: string;
+  /** Date de publication ISO, si disponible. */
+  publishedAt?: string;
 }
 
 /* ──────────────────────────── Contrat IPC ──────────────────────────── */
@@ -508,6 +497,8 @@ export interface TipOption {
  */
 export interface IpcContract {
   'app:info': { args: []; result: AppInfo };
+  /** Vérifie sur GitHub Releases si une version plus récente de Cleanly est disponible. */
+  'app:check-update': { args: []; result: Result<UpdateCheckResult> };
   /** Ouvre une URL HTTPS dans le navigateur système. Toute autre URL est refusée. */
   'app:open-external': { args: [url: string]; result: Result<null> };
   /** Affiche un élément de scan dans l'Explorateur / le Finder. */
@@ -538,9 +529,6 @@ export interface IpcContract {
   'settings:get': { args: []; result: Settings };
   'settings:update': { args: [patch: SettingsPatch]; result: Settings };
   'settings:set-api-key': { args: [request: SetApiKeyRequest]; result: Result<Settings> };
-
-  'feedback:send': { args: [request: FeedbackRequest]; result: Result<FeedbackResult> };
-  'tip:options': { args: []; result: TipOption[] };
 }
 
 export type IpcChannel = keyof IpcContract;
@@ -550,6 +538,7 @@ export type IpcResult<C extends IpcChannel> = IpcContract[C]['result'];
 /** Liste exhaustive des canaux (le preload n'expose que ceux-ci). */
 export const IPC_CHANNELS = [
   'app:info',
+  'app:check-update',
   'app:open-external',
   'app:reveal-item',
   'disk:drives',
@@ -570,8 +559,6 @@ export const IPC_CHANNELS = [
   'settings:get',
   'settings:update',
   'settings:set-api-key',
-  'feedback:send',
-  'tip:options',
 ] as const satisfies readonly IpcChannel[];
 
 /* Garantit à la compilation que IPC_CHANNELS couvre tout le contrat. */

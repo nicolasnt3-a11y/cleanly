@@ -1,12 +1,12 @@
 /** Coquille de l'application : barre supérieure (concept minimaliste), fond de brume, écran courant. */
 import { useEffect, type ComponentType } from 'react';
 import { Icon, Logo, type IconName } from './components/icons';
-import { IconButton } from './components/ui';
+import { Button, IconButton } from './components/ui';
 import { MistShader } from './components/MistShader';
 import { navigate, navStore, type ScreenId } from './nav';
 import { useStore } from './state/createStore';
-import { appStore, loadAppInfo, loadSettings, settingsStore } from './state/stores';
-import { isDemo } from './api';
+import { appStore, checkForUpdates, dismissUpdate, loadAppInfo, loadSettings, settingsStore, updateStore } from './state/stores';
+import { call, isDemo } from './api';
 import { formatBytes } from './lib/format';
 import { HomeScreen } from './screens/home/HomeScreen';
 import { CleanupScreen } from './screens/cleanup/CleanupScreen';
@@ -15,8 +15,6 @@ import { SpeedScreen } from './screens/speed/SpeedScreen';
 import { AppsScreen } from './screens/apps/AppsScreen';
 import { ProtectionScreen } from './screens/protection/ProtectionScreen';
 import { SettingsScreen } from './screens/settings/SettingsScreen';
-import { FeedbackScreen } from './screens/feedback/FeedbackScreen';
-import { TipScreen } from './screens/tip/TipScreen';
 import './app.css';
 
 const SCREENS: Record<ScreenId, ComponentType> = {
@@ -27,8 +25,6 @@ const SCREENS: Record<ScreenId, ComponentType> = {
   apps: AppsScreen,
   protection: ProtectionScreen,
   settings: SettingsScreen,
-  feedback: FeedbackScreen,
-  tip: TipScreen,
 };
 
 const MAIN_NAV: Array<{ id: ScreenId; label: string; icon: IconName }> = [
@@ -44,10 +40,12 @@ export function App() {
   const { screen } = useStore(navStore);
   const { info, drives } = useStore(appStore);
   const { settings } = useStore(settingsStore);
+  const update = useStore(updateStore);
 
   useEffect(() => {
     void loadAppInfo();
     void loadSettings();
+    void checkForUpdates();
   }, []);
 
   useEffect(() => {
@@ -101,10 +99,30 @@ export function App() {
             </button>
           )}
           <IconButton icon="settings" label="Paramètres" onClick={() => navigate('settings')} className={screen === 'settings' ? 'on' : undefined} />
-          <IconButton icon="feedback" label="Donner votre avis" onClick={() => navigate('feedback')} className={screen === 'feedback' ? 'on' : undefined} />
-          <IconButton icon="heart" label="Soutenir Cleanly" onClick={() => navigate('tip')} className={screen === 'tip' ? 'on' : undefined} />
         </div>
       </header>
+      {update.info?.updateAvailable && update.dismissedVersion !== update.info.latestVersion && (
+        <div className="update-banner" role="status">
+          <div className="update-banner-text">
+            <Icon name="sparkle" size={16} />
+            <span>
+              Nouvelle version <strong>v{update.info.latestVersion}</strong> disponible
+              <span className="update-banner-cur"> (actuelle : v{update.info.currentVersion})</span>
+            </span>
+          </div>
+          <div className="update-banner-actions">
+            <Button small variant="solid" icon="external" onClick={() => void call('app:open-external', update.info!.downloadUrl)}>
+              Télécharger la mise à jour
+            </Button>
+            {update.info.downloadUrl !== update.info.releaseUrl && (
+              <Button small onClick={() => void call('app:open-external', update.info!.releaseUrl)}>
+                Notes de version
+              </Button>
+            )}
+            <IconButton icon="close" label="Fermer la notification" onClick={() => dismissUpdate(update.info!.latestVersion)} />
+          </div>
+        </div>
+      )}
       <main className="content" key={screen}>
         <Screen />
       </main>

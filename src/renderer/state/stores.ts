@@ -16,6 +16,7 @@ import type {
   Settings,
   SettingsPatch,
   SmartScanResult,
+  UpdateCheckResult,
 } from '../../../shared/types';
 import { call, errorMessage, onEvent } from '../api';
 import { createStore } from './createStore';
@@ -149,4 +150,38 @@ export function setVerdicts(list: AiVerdict[], summary: string | null): void {
     for (const v of list) verdicts[v.id] = v;
     return { verdicts, summary };
   });
+}
+
+/* ── Mises à jour ── */
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'done' | 'error';
+  info: UpdateCheckResult | null;
+  error: string | null;
+  dismissedVersion: string | null;
+}
+
+export const updateStore = createStore<UpdateState>({
+  status: 'idle',
+  info: null,
+  error: null,
+  dismissedVersion: null,
+});
+
+export async function checkForUpdates(): Promise<void> {
+  if (updateStore.get().status === 'checking') return;
+  updateStore.set((s) => ({ ...s, status: 'checking', error: null }));
+  try {
+    const r = await call('app:check-update');
+    if (r.ok) {
+      updateStore.set((s) => ({ ...s, status: 'done', info: r.value, error: null }));
+    } else {
+      updateStore.set((s) => ({ ...s, status: 'error', error: r.error }));
+    }
+  } catch (err) {
+    updateStore.set((s) => ({ ...s, status: 'error', error: errorMessage(err) }));
+  }
+}
+
+export function dismissUpdate(version: string): void {
+  updateStore.set((s) => ({ ...s, dismissedVersion: version }));
 }

@@ -5,9 +5,10 @@
  * taille, date de modification et contexte. Jamais le contenu d'un fichier. Les identifiants
  * envoyés sont des numéros locaux, rattachés ensuite aux ids d'origine.
  *
- * SDK officiels : `@anthropic-ai/sdk` (Claude) et `openai` (ChatGPT). Les erreurs des SDK ne
- * sont jamais renvoyées telles quelles (elles pourraient contenir des détails de requête) :
- * elles sont traduites en messages français neutres.
+ * SDK officiels : `@anthropic-ai/sdk` (Claude) et `openai` (ChatGPT), ainsi que l'API REST
+ * officielle Google Gemini (`generativelanguage.googleapis.com`). Les erreurs ne sont jamais
+ * renvoyées telles quelles (elles pourraient contenir des détails de requête) : elles sont
+ * traduites en messages français neutres.
  */
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
@@ -28,9 +29,11 @@ import { getApiKey, getSettings } from '../settings/index';
 export const DEFAULT_MODELS: Record<AiProvider, string> = {
   anthropic: 'claude-opus-5-5',
   openai: 'gpt-5.5',
+  google: 'gemini-4-hydrogen',
 };
 
-const PROVIDER_LABEL: Record<AiProvider, string> = { anthropic: 'Claude', openai: 'ChatGPT' };
+const PROVIDER_LABEL: Record<AiProvider, string> = { anthropic: 'Claude', openai: 'ChatGPT', google: 'Gemini' };
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const BATCH_SIZE = 150;
 const MAX_ITEMS = 500;
 const TIMEOUT_MS = 60_000;
@@ -72,6 +75,26 @@ export const RESPONSE_SCHEMA = {
   },
   required: ['verdicts', 'summary'],
   additionalProperties: false,
+} as const;
+
+const GEMINI_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    verdicts: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: { type: 'STRING' },
+          verdict: { type: 'STRING', enum: ['safe', 'review', 'keep'] },
+          reason: { type: 'STRING' },
+        },
+        required: ['id', 'verdict', 'reason'],
+      },
+    },
+    summary: { type: 'STRING' },
+  },
+  required: ['verdicts', 'summary'],
 } as const;
 
 /* ─────────────────────────── Anonymisation ─────────────────────────── */
@@ -178,10 +201,38 @@ export function parseVerdicts(text: string, batch: AiReviewItem[]): { verdicts: 
 
 class FriendlyError extends Error {}
 
-/** Traduit une erreur de SDK en message français, sans jamais en recopier le contenu brut. */
+class GeminiHttpError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly invalidKey = false,
+  ) {
+    super(`Gemini HTTP ${status}`);
+  }
+}
+
+/** Traduit une erreur de SDK ou HTTP en message français, sans jamais en recopier le contenu brut. */
 function friendlyError(err: unknown, provider: AiProvider): string {
   if (err instanceof FriendlyError) return err.message;
   const name = PROVIDER_LABEL[provider];
+  if (err instanceof GeminiHttpError) {
+    if (err.invalidKey || err.status === 401)
+      return `Clé API refusée par ${name} (401). Vérifiez-la ou enregistrez-en une nouvelle dans les paramètres.`;
+    if (err.status === 403)
+      return `Accès refusé par ${name} (403) : cette clé n'a pas accès à ce modèle.`;
+    if (err.status === 404)
+      return `Modèle introuvable chez ${name} (404). Choisissez le modèle par défaut dans les paramètres.`;
+    if (err.status === 429)
+      return `Limite d'utilisation atteinte chez ${name} (429). Réessayez dans quelques instants ou vérifiez votre crédit.`;
+    if (err.status === 400)
+      return `${name} a refusé la requête (400). Le modèle choisi ne prend peut-être pas en charge les réponses structurées.`;
+    if (err.status >= 500)
+      return `${name} rencontre un problème temporaire. Réessayez plus tard.`;
+    return `Erreur du service ${name} (${err.status}).`;
+  }
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError'))
+    return `${name} n'a pas répondu à temps. Réessayez avec moins d'éléments.`;
+  if (provider === 'google' && err instanceof TypeError)
+    return `Impossible de joindre ${name}. Vérifiez votre connexion Internet.`;
   const A = Anthropic;
   const O = OpenAI;
   if (err instanceof A.AuthenticationError || err instanceof O.AuthenticationError)
@@ -253,10 +304,70 @@ async function askOpenAI(apiKey: string, model: string, user: string): Promise<s
   return res.output_text;
 }
 
+async function geminiRequest(path: string, apiKey: string, timeoutMs: number, body?: unknown): Promise<Record<string, unknown>> {
+  const res = await fetch(`${GEMINI_API_BASE}/${path}`, {
+    method: body !== undefined ? 'POST' : 'GET',
+    headers: {
+      'x-goog-api-key': apiKey,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed = (await res.json()) as unknown;
+    if (typeof parsed === 'object' && parsed !== null) data = parsed as Record<string, unknown>;
+  } catch {
+    /* réponse non-JSON ignorée */
+  }
+  if (!res.ok) {
+    const errObj = typeof data.error === 'object' && data.error !== null ? (data.error as Record<string, unknown>) : null;
+    const msg = typeof errObj?.message === 'string' ? errObj.message : '';
+    const details = Array.isArray(errObj?.details) ? errObj.details : [];
+    const invalidKey =
+      res.status === 400 &&
+      (/api key not valid/i.test(msg) ||
+        details.some((d) => typeof d === 'object' && d !== null && (d as Record<string, unknown>).reason === 'API_KEY_INVALID'));
+    throw new GeminiHttpError(res.status, invalidKey);
+  }
+  return data;
+}
+
+async function askGemini(apiKey: string, model: string, user: string): Promise<string> {
+  const data = await geminiRequest(`${encodeURIComponent(model)}:generateContent`, apiKey, TIMEOUT_MS, {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: user }] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_RESPONSE_SCHEMA,
+      maxOutputTokens: 16000,
+    },
+  });
+  const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+  const first = typeof candidates[0] === 'object' && candidates[0] !== null ? (candidates[0] as Record<string, unknown>) : null;
+  const finishReason = typeof first?.finishReason === 'string' ? first.finishReason : '';
+  if (finishReason === 'MAX_TOKENS')
+    throw new FriendlyError('La réponse de Gemini a été tronquée. Réessayez avec moins d’éléments.');
+  if (['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST'].includes(finishReason))
+    throw new FriendlyError('Gemini a refusé d’évaluer ces éléments.');
+  const promptFeedback =
+    typeof data.promptFeedback === 'object' && data.promptFeedback !== null
+      ? (data.promptFeedback as Record<string, unknown>)
+      : null;
+  if (!first && typeof promptFeedback?.blockReason === 'string')
+    throw new FriendlyError('Gemini a refusé d’évaluer ces éléments.');
+  const content = typeof first?.content === 'object' && first.content !== null ? (first.content as Record<string, unknown>) : null;
+  const parts = Array.isArray(content?.parts) ? content.parts : [];
+  return parts
+    .map((p) => (typeof p === 'object' && p !== null && typeof (p as Record<string, unknown>).text === 'string' ? ((p as Record<string, unknown>).text as string) : ''))
+    .join('');
+}
+
 async function resolveProvider(provider?: AiProvider): Promise<{ provider: AiProvider; model: string; apiKey: string }> {
   const s = await getSettings();
   const p = provider ?? s.aiProvider;
-  if (!p) throw new FriendlyError("Aucun assistant IA n'est activé. Choisissez Claude ou ChatGPT dans les paramètres.");
+  if (!p) throw new FriendlyError("Aucun assistant IA n'est activé. Choisissez Claude, ChatGPT ou Gemini dans les paramètres.");
   const apiKey = await getApiKey(p);
   if (!apiKey) throw new FriendlyError(`Aucune clé ${PROVIDER_LABEL[p]} enregistrée. Ajoutez-la dans les paramètres.`);
   return { provider: p, model: s.aiModel[p] ?? DEFAULT_MODELS[p], apiKey };
@@ -289,7 +400,12 @@ export async function reviewItems(req: AiReviewRequest): Promise<Result<AiReview
         const idx = next++;
         const batch = batches[idx]!;
         const user = buildUserMessage(batch);
-        const text = ctx.provider === 'anthropic' ? await askClaude(ctx.apiKey, ctx.model, user) : await askOpenAI(ctx.apiKey, ctx.model, user);
+        const text =
+          ctx.provider === 'anthropic'
+            ? await askClaude(ctx.apiKey, ctx.model, user)
+            : ctx.provider === 'openai'
+              ? await askOpenAI(ctx.apiKey, ctx.model, user)
+              : await askGemini(ctx.apiKey, ctx.model, user);
         const parsed = parseVerdicts(text, batch);
         if (!parsed.parsed) throw new FriendlyError(`La réponse de ${PROVIDER_LABEL[ctx.provider]} était illisible. Réessayez.`);
         results[idx] = parsed;
@@ -324,6 +440,12 @@ export async function testApiKey(provider: AiProvider): Promise<TestApiKeyResult
       const client = new Anthropic({ apiKey: ctx.apiKey, timeout: 15_000, maxRetries: 0 });
       const m = await client.models.retrieve(ctx.model);
       return { ok: true, model: m.id, message: `Clé valide. Modèle disponible : ${m.display_name || m.id}.` };
+    }
+    if (provider === 'google') {
+      const m = await geminiRequest(encodeURIComponent(ctx.model), ctx.apiKey, 15_000);
+      const rawName = typeof m.name === 'string' ? m.name.replace(/^models\//, '') : ctx.model;
+      const displayName = typeof m.displayName === 'string' && m.displayName ? m.displayName : rawName;
+      return { ok: true, model: rawName, message: `Clé valide. Modèle disponible : ${displayName}.` };
     }
     const client = new OpenAI({ apiKey: ctx.apiKey, timeout: 15_000, maxRetries: 0 });
     const m = await client.models.retrieve(ctx.model);

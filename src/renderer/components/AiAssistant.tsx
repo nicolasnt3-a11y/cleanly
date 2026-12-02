@@ -108,7 +108,7 @@ export function AiAssistant({ items, compact }: AiAssistantProps) {
           <p className="small">
             {provider
               ? `Ajoutez votre clé API ${PROVIDER_LABEL[provider]} pour demander un avis sur ces éléments.`
-              : 'Un modèle d’IA (Claude ou ChatGPT, avec votre propre clé) peut indiquer ce qui est sûr à supprimer. Facultatif.'}
+              : 'Un modèle d’IA (Claude, ChatGPT ou Gemini, avec votre propre clé) peut indiquer ce qui est sûr à supprimer. Facultatif.'}
           </p>
           <Button small icon="settings" onClick={() => navigate('settings')}>
             {provider ? 'Ajouter une clé' : 'Configurer l’assistant'}

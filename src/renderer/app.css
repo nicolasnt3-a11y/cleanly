@@ -130,6 +130,41 @@ html.platform-darwin .topbar {
   }
 }
 
+.update-banner {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font: 500 13px var(--font-ui);
+}
+.update-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.update-banner-text .ic {
+  color: var(--accent);
+  flex: none;
+}
+.update-banner-cur {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 .content {
   position: relative;
   z-index: 1;

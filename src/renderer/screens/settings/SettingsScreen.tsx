@@ -4,9 +4,8 @@ import type { AiProvider, MotionPreference, Settings, SettingsPatch, TestApiKeyR
 import { call, errorMessage } from '../../api';
 import { Icon } from '../../components/icons';
 import { Badge, Button, ScreenHead, Segmented, Spinner, Toggle } from '../../components/ui';
-import { navigate } from '../../nav';
 import { useStore } from '../../state/createStore';
-import { appStore, loadSettings, settingsStore, updateSettings } from '../../state/stores';
+import { appStore, checkForUpdates, loadSettings, settingsStore, updateSettings, updateStore } from '../../state/stores';
 import { MODEL_OPTIONS, PROVIDER_LABEL, defaultModel } from './aiModels';
 import './prefs.css';
 
@@ -149,6 +148,7 @@ function AiSection({ settings, save }: { settings: Settings; save: SaveFn }) {
             options={[
               { value: 'anthropic', label: 'Claude' },
               { value: 'openai', label: 'ChatGPT' },
+              { value: 'google', label: 'Gemini' },
               { value: 'off', label: 'Désactivé' },
             ]}
             onChange={(v) => void save({ aiProvider: v === 'off' ? null : v })}
@@ -171,7 +171,9 @@ function AiSection({ settings, save }: { settings: Settings; save: SaveFn }) {
               <span className="small">
                 {provider === 'anthropic'
                   ? 'Créez une clé sur console.anthropic.com. Elle commence par « sk-ant- ».'
-                  : 'Créez une clé sur platform.openai.com. Elle commence par « sk- ».'}{' '}
+                  : provider === 'openai'
+                    ? 'Créez une clé sur platform.openai.com. Elle commence par « sk- ».'
+                    : 'Créez une clé sur aistudio.google.com. Elle commence par « AIza ».'}{' '}
                 La clé est chiffrée par le système ({settings.encryptionAvailable ? 'trousseau protégé' : 'indisponible'}) et
                 ne quitte jamais le cœur de l’application : l’interface ne peut pas la relire.
               </span>
@@ -189,7 +191,15 @@ function AiSection({ settings, save }: { settings: Settings; save: SaveFn }) {
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={hasKey ? 'Coller une nouvelle clé pour remplacer' : provider === 'anthropic' ? 'sk-ant-…' : 'sk-…'}
+                placeholder={
+                  hasKey
+                    ? 'Coller une nouvelle clé pour remplacer'
+                    : provider === 'anthropic'
+                      ? 'sk-ant-…'
+                      : provider === 'openai'
+                        ? 'sk-…'
+                        : 'AIza…'
+                }
                 value={keyDraft}
                 maxLength={512}
                 disabled={keyBusy || !settings.encryptionAvailable}
@@ -419,6 +429,8 @@ function DisplaySection({ settings, save }: { settings: Settings; save: SaveFn }
 
 function AboutSection() {
   const { info } = useStore(appStore);
+  const update = useStore(updateStore);
+  const checking = update.status === 'checking';
   return (
     <Section eyebrow="Cleanly" title="À propos">
       <div className="pref stack">
@@ -438,15 +450,31 @@ function AboutSection() {
       </div>
       <div className="pref">
         <div className="pref-text">
-          <span className="pref-title">Un avis, un bug, une idée ?</span>
-          <span className="small">Chaque retour est lu.</span>
+          <span className="pref-title">
+            Mises à jour
+            {update.info?.updateAvailable && <Badge tone="ok">v{update.info.latestVersion} disponible</Badge>}
+          </span>
+          <span className="small" aria-live="polite">
+            {checking
+              ? 'Vérification des nouvelles versions sur GitHub…'
+              : update.status === 'error'
+                ? update.error
+                : update.info?.updateAvailable
+                  ? `Une nouvelle version (v${update.info.latestVersion}) est disponible.`
+                  : update.info
+                    ? `Cleanly est à jour (v${update.info.currentVersion}).`
+                    : 'Vérifiez si une version plus récente est disponible sur GitHub.'}
+          </span>
         </div>
         <div className="pref-ctrl">
-          <Button small icon="feedback" onClick={() => navigate('feedback')}>
-            Donner votre avis
-          </Button>
-          <Button small icon="heart" onClick={() => navigate('tip')}>
-            Soutenir
+          {checking && <Spinner />}
+          {update.info?.updateAvailable && (
+            <Button small variant="solid" icon="external" onClick={() => void call('app:open-external', update.info!.downloadUrl)}>
+              Télécharger v{update.info.latestVersion}
+            </Button>
+          )}
+          <Button small icon="refresh" disabled={checking} onClick={() => void checkForUpdates()}>
+            Vérifier
           </Button>
         </div>
       </div>

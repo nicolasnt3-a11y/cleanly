@@ -1,7 +1,7 @@
 /** Modèles proposés dans les paramètres. Le premier de chaque liste est le défaut du main (services/ai). */
 import type { AiProvider } from '../../../../shared/types';
 
-export const PROVIDER_LABEL: Record<AiProvider, string> = { anthropic: 'Claude', openai: 'ChatGPT' };
+export const PROVIDER_LABEL: Record<AiProvider, string> = { anthropic: 'Claude', openai: 'ChatGPT', google: 'Gemini' };
 
 export const MODEL_OPTIONS: Record<AiProvider, Array<{ id: string; label: string }>> = {
   anthropic: [
@@ -12,6 +12,11 @@ export const MODEL_OPTIONS: Record<AiProvider, Array<{ id: string; label: string
   openai: [
     { id: 'gpt-5.5', label: 'GPT-5.5 — recommandé' },
     { id: 'gpt-5.4-mini', label: 'GPT-5.4 mini — plus économique' },
+  ],
+  google: [
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen — recommandé' },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon — plus approfondi' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash — le plus économique' },
   ],
 };
 

@@ -9,7 +9,6 @@ import type {
   AiReviewItem,
   AppInfo,
   CleanCategoryId,
-  FeedbackRequest,
   IpcArgs,
   IpcChannel,
   IpcEventName,
@@ -28,6 +27,7 @@ import * as scan from './services/scan/index';
 import * as system from './services/system/index';
 import * as settings from './services/settings/index';
 import * as ai from './services/ai/index';
+import * as updates from './services/updates';
 
 /* ───────────────────────── Validation des arguments ───────────────────────── */
 
@@ -73,7 +73,7 @@ const CATEGORY_IDS: readonly CleanCategoryId[] = [
   'win-user-temp', 'win-system-temp', 'browser-cache', 'app-cache', 'crash-dumps', 'win-update', 'dev-cache',
   'recycle-bin', 'old-downloads', 'mac-user-caches', 'mac-logs', 'xcode-derived-data', 'mac-trash',
 ];
-const PROVIDERS: readonly AiProvider[] = ['anthropic', 'openai'];
+const PROVIDERS: readonly AiProvider[] = ['anthropic', 'openai', 'google'];
 const AI_CONTEXTS = [...CATEGORY_IDS, 'large-file', 'duplicate', 'space-map'] as const;
 
 function spaceRoot(v: unknown): SpaceRoot {
@@ -89,8 +89,8 @@ function settingsPatch(v: unknown): SettingsPatch {
   if ('aiProvider' in o) p.aiProvider = o.aiProvider === null ? null : oneOf(o.aiProvider, PROVIDERS, 'aiProvider');
   if ('aiModel' in o) {
     const m = obj(o.aiModel, 'aiModel');
-    const model = (x: unknown) => (x === null ? null : str(x, 'aiModel', 100));
-    p.aiModel = { anthropic: model(m.anthropic), openai: model(m.openai) };
+    const model = (x: unknown) => (x === null || x === undefined ? null : str(x, 'aiModel', 100));
+    p.aiModel = { anthropic: model(m.anthropic), openai: model(m.openai), google: model(m.google) };
   }
   if ('motion' in o) p.motion = oneOf<MotionPreference>(o.motion, ['system', 'reduced', 'full'], 'motion');
   if ('oldDownloadsDays' in o) p.oldDownloadsDays = int(o.oldDownloadsDays, 'oldDownloadsDays', 30, 3650);
@@ -201,6 +201,7 @@ export function registerIpc({ window, trustedUrl }: IpcOptions): void {
   }
 
   handle('app:info', () => appInfo());
+  handle('app:check-update', async () => updates.checkForUpdates((await appInfo()).version));
 
   handle('app:open-external', async (rawUrl) => {
     let url: URL;
@@ -343,18 +344,6 @@ export function registerIpc({ window, trustedUrl }: IpcOptions): void {
       apiKey: o.apiKey === null ? null : str(o.apiKey, 'apiKey', 512).trim(),
     });
   });
-
-  handle('feedback:send', async (raw) => {
-    const o = obj(raw, 'request');
-    const req: FeedbackRequest = {
-      kind: oneOf(o.kind, ['bug', 'idea', 'praise', 'other'], 'kind'),
-      message: str(o.message, 'message', 5000),
-      email: optional(o.email, (x) => str(x, 'email', 254)),
-      includeDiagnostics: bool(o.includeDiagnostics, 'includeDiagnostics'),
-    };
-    return settings.sendFeedback(req, await appInfo());
-  });
-  handle('tip:options', () => settings.tipOptions());
 
   // Garde-fou : tout canal du contrat doit avoir un gestionnaire.
   const missing = IPC_CHANNELS.filter((c) => !registered.has(c));

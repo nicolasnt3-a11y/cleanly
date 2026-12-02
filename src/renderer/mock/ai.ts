@@ -6,7 +6,7 @@ import type { AiReviewItem, AiVerdict, Settings } from '../../../shared/types';
 import type { MockContext, MockHandlers } from './index';
 import { delay } from './util';
 
-const DEFAULT_MODEL = { anthropic: 'claude-opus-5-5', openai: 'gpt-5.5' } as const;
+const DEFAULT_MODEL = { anthropic: 'claude-opus-5-5', openai: 'gpt-5.5', google: 'gemini-4-hydrogen' } as const;
 
 /** Heuristique locale imitant les verdicts d'un modèle (démo uniquement). */
 function fakeVerdict(it: AiReviewItem): AiVerdict {
@@ -35,8 +35,8 @@ function fakeVerdict(it: AiReviewItem): AiVerdict {
 export function createAiMocks(_ctx: MockContext): MockHandlers {
   let settings: Settings = {
     aiProvider: 'anthropic',
-    aiModel: { anthropic: null, openai: null },
-    hasApiKey: { anthropic: true, openai: false },
+    aiModel: { anthropic: null, openai: null, google: null },
+    hasApiKey: { anthropic: true, openai: false, google: false },
     encryptionAvailable: true,
     motion: 'system',
     oldDownloadsDays: 90,
@@ -57,6 +57,8 @@ export function createAiMocks(_ctx: MockContext): MockHandlers {
           return { ok: false, error: 'Une clé Claude (Anthropic) commence par « sk-ant- ».' };
         if (provider === 'openai' && (!apiKey.startsWith('sk-') || apiKey.startsWith('sk-ant-')))
           return { ok: false, error: 'Une clé OpenAI commence par « sk- ».' };
+        if (provider === 'google' && !apiKey.startsWith('AIza'))
+          return { ok: false, error: 'Une clé Google Gemini commence par « AIza ».' };
         if (apiKey.length < 20) return { ok: false, error: 'Cette clé ne semble pas complète. Collez-la sans espace.' };
       }
       settings = {
@@ -75,7 +77,7 @@ export function createAiMocks(_ctx: MockContext): MockHandlers {
     },
     'ai:review': async ({ items }) => {
       const provider = settings.aiProvider;
-      if (!provider) return { ok: false, error: "Aucun assistant IA n'est activé. Choisissez Claude ou ChatGPT dans les paramètres." };
+      if (!provider) return { ok: false, error: "Aucun assistant IA n'est activé. Choisissez Claude, ChatGPT ou Gemini dans les paramètres." };
       if (!settings.hasApiKey[provider]) return { ok: false, error: 'Aucune clé enregistrée. Ajoutez-la dans les paramètres.' };
       await delay(1200 + Math.min(items.length, 150) * 8);
       const verdicts = items.slice(0, 500).map(fakeVerdict);
@@ -97,25 +99,18 @@ export function createAiMocks(_ctx: MockContext): MockHandlers {
         },
       };
     },
-    'feedback:send': async ({ message }) => {
+    'app:check-update': async () => {
       await delay(400);
-      if (!message.trim()) return { ok: false, error: 'Le message est vide.' };
       return {
         ok: true,
         value: {
-          delivered: 'browser',
-          message: 'Le formulaire pré-rempli s’est ouvert dans votre navigateur. Il ne reste qu’à le valider. (Démo : rien n’a été ouvert.)',
+          currentVersion: '0.2.0',
+          latestVersion: '0.2.0',
+          updateAvailable: false,
+          downloadUrl: 'https://github.com/nicolasnt3-a11y/cleanly/releases/latest',
+          releaseUrl: 'https://github.com/nicolasnt3-a11y/cleanly/releases/latest',
         },
       };
     },
-    'tip:options': async () => [
-      { id: 'coffee', label: 'Un café', description: 'Un don ponctuel, du montant de votre choix.', url: 'https://ko-fi.com/cleanly' },
-      {
-        id: 'sponsor',
-        label: 'Parrainer sur GitHub',
-        description: 'Un soutien mensuel qui finance les certificats de signature et le temps de développement.',
-        url: 'https://github.com/sponsors/nicolasnt3-a11y',
-      },
-    ],
   };
 }

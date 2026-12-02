@@ -1,5 +1,5 @@
 /**
- * Paramètres, clés API chiffrées, retour d'expérience et soutien.
+ * Paramètres et clés API chiffrées.
  *
  * - Les paramètres sont stockés en JSON dans `userData/settings.json` (écriture atomique :
  *   fichier temporaire puis renommage). Un fichier illisible ou corrompu → valeurs par défaut.
@@ -7,42 +7,25 @@
  *   `userData/ai-keys.json`. Elles ne quittent jamais le processus principal et ne sont jamais
  *   journalisées. Sans chiffrement disponible, on refuse de les enregistrer.
  */
-import { app, safeStorage, shell } from 'electron';
+import { app, safeStorage } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type {
   AiProvider,
-  AppInfo,
-  FeedbackRequest,
-  FeedbackResult,
   MotionPreference,
   Result,
   SetApiKeyRequest,
   Settings,
   SettingsPatch,
-  TipOption,
 } from '../../../../shared/types';
-
-/* ═══════════════════════════ À CONFIGURER ═══════════════════════════ */
-
-/** Dépôt GitHub qui reçoit les retours (formulaire « nouvelle issue » pré-rempli). */
-export const FEEDBACK_REPO = 'https://github.com/nicolasnt3-a11y/cleanly';
-
-/** Liens de soutien (HTTPS uniquement). */
-export const TIP_LINKS = {
-  coffee: 'https://ko-fi.com/cleanly',
-  sponsor: 'https://github.com/sponsors/nicolasnt3-a11y',
-} as const;
-
-/* ═════════════════════════════════════════════════════════════════════ */
 
 /** Argument passé à l'exécutable lors de l'ouverture de session pour un nettoyage silencieux. */
 export const STARTUP_CLEAN_ARG = '--startup-clean';
 
 export const DEFAULT_SETTINGS: Settings = {
   aiProvider: null,
-  aiModel: { anthropic: null, openai: null },
-  hasApiKey: { anthropic: false, openai: false },
+  aiModel: { anthropic: null, openai: null, google: null },
+  hasApiKey: { anthropic: false, openai: false, google: false },
   encryptionAvailable: false,
   motion: 'system',
   oldDownloadsDays: 90,
@@ -51,7 +34,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoCleanOnStartup: true,
 };
 
-const PROVIDERS: readonly AiProvider[] = ['anthropic', 'openai'];
+const PROVIDERS: readonly AiProvider[] = ['anthropic', 'openai', 'google'];
 const MOTIONS: readonly MotionPreference[] = ['system', 'reduced', 'full'];
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 
@@ -84,7 +67,7 @@ function sanitize(raw: unknown): Stored {
   const m = typeof o.aiModel === 'object' && o.aiModel !== null ? (o.aiModel as Record<string, unknown>) : {};
   return {
     aiProvider: PROVIDERS.includes(o.aiProvider as AiProvider) ? (o.aiProvider as AiProvider) : null,
-    aiModel: { anthropic: model(m.anthropic), openai: model(m.openai) },
+    aiModel: { anthropic: model(m.anthropic), openai: model(m.openai), google: model(m.google) },
     motion: MOTIONS.includes(o.motion as MotionPreference) ? (o.motion as MotionPreference) : DEFAULT_SETTINGS.motion,
     oldDownloadsDays: clampInt(o.oldDownloadsDays, 30, 3650, DEFAULT_SETTINGS.oldDownloadsDays),
     largeFileMinMb: clampInt(o.largeFileMinMb, 10, 100_000, DEFAULT_SETTINGS.largeFileMinMb),
@@ -152,7 +135,7 @@ function compose(s: Stored, k: StoredKeys): Settings {
   return {
     ...s,
     aiModel: { ...s.aiModel },
-    hasApiKey: { anthropic: !!k.anthropic, openai: !!k.openai },
+    hasApiKey: { anthropic: !!k.anthropic, openai: !!k.openai, google: !!k.google },
     encryptionAvailable: encryptionAvailable(),
   };
 }
@@ -200,11 +183,20 @@ export async function updateSettings(patch: SettingsPatch): Promise<Settings> {
 function checkKeyFormat(provider: AiProvider, key: string): string | null {
   if (key.length < 20 || key.length > 400 || /\s/.test(key)) return 'Cette clé ne semble pas complète. Collez-la sans espace.';
   if (!/^[A-Za-z0-9_\-]+$/.test(key)) return 'La clé contient des caractères inattendus.';
-  if (provider === 'anthropic' && !key.startsWith('sk-ant-'))
-    return key.startsWith('sk-') ? 'Cette clé ressemble à une clé OpenAI. Une clé Claude commence par « sk-ant- ».' : 'Une clé Claude (Anthropic) commence par « sk-ant- ».';
+  if (provider === 'anthropic' && !key.startsWith('sk-ant-')) {
+    if (key.startsWith('sk-')) return 'Cette clé ressemble à une clé OpenAI. Une clé Claude commence par « sk-ant- ».';
+    if (key.startsWith('AIza')) return 'Cette clé ressemble à une clé Google Gemini. Une clé Claude commence par « sk-ant- ».';
+    return 'Une clé Claude (Anthropic) commence par « sk-ant- ».';
+  }
   if (provider === 'openai') {
     if (key.startsWith('sk-ant-')) return 'Cette clé ressemble à une clé Claude (Anthropic). Une clé OpenAI commence par « sk- ».';
+    if (key.startsWith('AIza')) return 'Cette clé ressemble à une clé Google Gemini. Une clé OpenAI commence par « sk- ».';
     if (!key.startsWith('sk-')) return 'Une clé OpenAI commence par « sk- ».';
+  }
+  if (provider === 'google') {
+    if (key.startsWith('sk-ant-')) return 'Cette clé ressemble à une clé Claude (Anthropic). Une clé Google Gemini commence par « AIza ».';
+    if (key.startsWith('sk-')) return 'Cette clé ressemble à une clé OpenAI. Une clé Google Gemini commence par « AIza ».';
+    if (!key.startsWith('AIza')) return 'Une clé Google Gemini commence par « AIza ».';
   }
   return null;
 }
@@ -249,88 +241,4 @@ export async function getApiKey(provider: AiProvider): Promise<string | null> {
   } catch {
     return null; // clé chiffrée par un autre compte / machine : considérée absente
   }
-}
-
-/* ─────────────────────────── Retour d'expérience ─────────────────────────── */
-
-const KIND_LABEL: Record<FeedbackRequest['kind'], string> = { bug: 'Bug', idea: 'Idée', praise: 'Bravo', other: 'Autre' };
-const MAX_URL = 7000;
-const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[^\s@<>()[\]\\,;:"]{1,190}\.[A-Za-z]{2,24}$/;
-
-/** Construit l'URL « nouvelle issue » pré-remplie (exportée pour les tests). */
-export function buildFeedbackUrl(req: FeedbackRequest, info: AppInfo): string {
-  const message = req.message.replace(/\r\n/g, '\n').trim();
-  const firstLine = message.split('\n')[0]!.replace(/\s+/g, ' ').trim();
-  const titleText = firstLine.length > 70 ? `${firstLine.slice(0, 69).trimEnd()}…` : firstLine;
-  const title = `[${KIND_LABEL[req.kind]}] ${titleText || 'Retour'}`;
-
-  const footer: string[] = [];
-  const email = req.email?.trim();
-  if (email && EMAIL_RE.test(email)) footer.push(`**Contact :** ${email}`);
-  if (req.includeDiagnostics) {
-    footer.push(
-      '**Diagnostic :**',
-      `- Cleanly ${info.version}${info.isPackaged ? '' : ' (développement)'}`,
-      `- ${info.osLabel} (${info.platform}, ${info.arch})`,
-    );
-  }
-  const tail = footer.length ? `\n\n---\n${footer.join('\n')}` : '';
-  const make = (msg: string) =>
-    `${FEEDBACK_REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(`${msg}${tail}\n\n_Envoyé depuis Cleanly._`)}`;
-
-  let url = make(message);
-  if (url.length > MAX_URL) {
-    // Tronque le message (par dichotomie sur la longueur) pour rester sous la limite.
-    let lo = 0;
-    let hi = message.length;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (make(`${message.slice(0, mid)}… (tronqué)`).length <= MAX_URL) lo = mid;
-      else hi = mid - 1;
-    }
-    url = make(`${message.slice(0, lo)}… (tronqué)`);
-  }
-  return url;
-}
-
-export async function sendFeedback(req: FeedbackRequest, info: AppInfo): Promise<Result<FeedbackResult>> {
-  if (!req.message.trim()) return { ok: false, error: 'Le message est vide.' };
-  let url: URL;
-  try {
-    url = new URL(buildFeedbackUrl(req, info));
-  } catch {
-    return { ok: false, error: "L'adresse du formulaire est invalide." };
-  }
-  if (url.protocol !== 'https:') return { ok: false, error: 'Seules les adresses HTTPS sont autorisées.' };
-  try {
-    await shell.openExternal(url.href);
-  } catch {
-    return { ok: false, error: "Impossible d'ouvrir le navigateur." };
-  }
-  return {
-    ok: true,
-    value: {
-      delivered: 'browser',
-      message: 'Le formulaire pré-rempli s’est ouvert dans votre navigateur. Il ne reste qu’à le valider.',
-    },
-  };
-}
-
-/* ───────────────────────────── Soutien ───────────────────────────── */
-
-export function tipOptions(): TipOption[] {
-  return [
-    {
-      id: 'coffee',
-      label: 'Un café',
-      description: 'Un don ponctuel, du montant de votre choix.',
-      url: TIP_LINKS.coffee,
-    },
-    {
-      id: 'sponsor',
-      label: 'Parrainer sur GitHub',
-      description: 'Un soutien mensuel qui finance les certificats de signature et le temps de développement.',
-      url: TIP_LINKS.sponsor,
-    },
-  ].filter((o) => o.url.startsWith('https://'));
 }
