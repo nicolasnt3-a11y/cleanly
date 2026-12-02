@@ -85,13 +85,20 @@ function winDirs() {
   const home = os.homedir();
   const sysDrive = /^[A-Za-z]:$/.test(env('SystemDrive') ?? '') ? env('SystemDrive')! : 'C:';
   const sysRootRaw = env('SystemRoot') ?? sysDrive + '\\Windows';
+  const rawTemp = normalizeSep(env('TEMP') ?? env('TMP') ?? joinChild(env('LOCALAPPDATA') ?? joinChild(home, 'AppData\\Local'), 'Temp'));
+  let temp = rawTemp;
+  try {
+    temp = normalizeSep(fs.realpathSync.native(rawTemp));
+  } catch {
+    /* conserver rawTemp si inaccessible */
+  }
   return {
     home,
     sysRoot: /^[A-Za-z]:\\/.test(sysRootRaw) ? normalizeSep(sysRootRaw) : sysDrive + '\\Windows',
     local: normalizeSep(env('LOCALAPPDATA') ?? joinChild(home, 'AppData\\Local')),
     roaming: normalizeSep(env('APPDATA') ?? joinChild(home, 'AppData\\Roaming')),
     programData: normalizeSep(env('ProgramData') ?? sysDrive + '\\ProgramData'),
-    temp: normalizeSep(env('TEMP') ?? env('TMP') ?? joinChild(env('LOCALAPPDATA') ?? joinChild(home, 'AppData\\Local'), 'Temp')),
+    temp,
   };
 }
 

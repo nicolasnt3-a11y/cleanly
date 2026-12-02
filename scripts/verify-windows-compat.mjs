@@ -117,7 +117,8 @@ try {
       assert(reason !== null, `Chemin protégé bloqué : ${p}`);
     }
 
-    const sandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cleanly-verify-sandbox-'));
+    const realTmp = fs.realpathSync.native(os.tmpdir());
+    const sandboxRoot = fs.mkdtempSync(path.join(realTmp, 'cleanly-verify-sandbox-'));
     try {
       const resolvedRoots = await mod.resolveAllowedRoots([sandboxRoot]);
       assert(resolvedRoots.length === 1, 'Racine temporaire autorisée résolue');
