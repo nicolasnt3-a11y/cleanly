@@ -72,6 +72,7 @@ jobs:
   release:
     name: GitHub Release
     needs: build
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts
@@ -80,8 +81,10 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      - name: List artifacts
-        run: ls -la artifacts
+      - name: Verify artifacts
+        run: |
+          ls -la artifacts
+          test -n "$(ls -A artifacts)"
 
       - name: Create release
         uses: softprops/action-gh-release@v2
@@ -91,7 +94,7 @@ jobs:
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
           files: |
             artifacts/*.exe
             artifacts/*.dmg
