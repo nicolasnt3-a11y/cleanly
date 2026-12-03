@@ -5,7 +5,7 @@ import { call, errorMessage } from '../../api';
 import { Icon } from '../../components/icons';
 import { Badge, Button, ScreenHead, Segmented, Spinner, Toggle } from '../../components/ui';
 import { useStore } from '../../state/createStore';
-import { appStore, checkForUpdates, loadSettings, settingsStore, updateSettings, updateStore } from '../../state/stores';
+import { appStore, checkForUpdates, installUpdate, loadSettings, settingsStore, updateSettings, updateStore } from '../../state/stores';
 import { MODEL_OPTIONS, PROVIDER_LABEL, defaultModel } from './aiModels';
 import './prefs.css';
 
@@ -431,6 +431,7 @@ function AboutSection() {
   const { info } = useStore(appStore);
   const update = useStore(updateStore);
   const checking = update.status === 'checking';
+  const installing = update.status === 'installing';
   return (
     <Section eyebrow="Cleanly" title="À propos">
       <div className="pref stack">
@@ -455,25 +456,31 @@ function AboutSection() {
             {update.info?.updateAvailable && <Badge tone="ok">v{update.info.latestVersion} disponible</Badge>}
           </span>
           <span className="small" aria-live="polite">
-            {checking
-              ? 'Vérification des nouvelles versions sur GitHub…'
-              : update.status === 'error'
-                ? update.error
-                : update.info?.updateAvailable
-                  ? `Une nouvelle version (v${update.info.latestVersion}) est disponible.`
-                  : update.info
-                    ? `Cleanly est à jour (v${update.info.currentVersion}).`
-                    : 'Vérifiez si une version plus récente est disponible sur GitHub.'}
+            {installing
+              ? update.progress?.phase === 'launching'
+                ? `Lancement de l’installateur v${update.info?.latestVersion}…`
+                : `Téléchargement de v${update.info?.latestVersion}… ${update.progress?.fraction != null ? `${Math.round(update.progress.fraction * 100)} %` : ''}`
+              : checking
+                ? 'Vérification des nouvelles versions sur GitHub…'
+                : update.message
+                  ? update.message
+                  : update.status === 'error'
+                    ? update.error
+                    : update.info?.updateAvailable
+                      ? `Une nouvelle version (v${update.info.latestVersion}) est prête à être installée.`
+                      : update.info
+                        ? `Cleanly est à jour (v${update.info.currentVersion}).`
+                        : 'Vérifiez si une version plus récente est disponible.'}
           </span>
         </div>
         <div className="pref-ctrl">
-          {checking && <Spinner />}
+          {(checking || installing) && <Spinner />}
           {update.info?.updateAvailable && (
-            <Button small variant="solid" icon="external" onClick={() => void call('app:open-external', update.info!.downloadUrl)}>
-              Télécharger v{update.info.latestVersion}
+            <Button small variant="solid" icon="refresh" disabled={installing} onClick={() => void installUpdate()}>
+              {installing ? 'Téléchargement…' : `Mettre à jour (v${update.info.latestVersion})`}
             </Button>
           )}
-          <Button small icon="refresh" disabled={checking} onClick={() => void checkForUpdates()}>
+          <Button small icon="refresh" disabled={checking || installing} onClick={() => void checkForUpdates()}>
             Vérifier
           </Button>
         </div>

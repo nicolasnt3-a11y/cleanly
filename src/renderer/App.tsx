@@ -1,11 +1,11 @@
 /** Coquille de l'application : barre supérieure (concept minimaliste), fond de brume, écran courant. */
 import { useEffect, type ComponentType } from 'react';
 import { Icon, Logo, type IconName } from './components/icons';
-import { Button, IconButton } from './components/ui';
+import { Button, IconButton, Spinner } from './components/ui';
 import { MistShader } from './components/MistShader';
 import { navigate, navStore, type ScreenId } from './nav';
 import { useStore } from './state/createStore';
-import { appStore, checkForUpdates, dismissUpdate, loadAppInfo, loadSettings, settingsStore, updateStore } from './state/stores';
+import { appStore, checkForUpdates, dismissUpdate, installUpdate, loadAppInfo, loadSettings, settingsStore, updateStore } from './state/stores';
 import { call, isDemo } from './api';
 import { formatBytes } from './lib/format';
 import { HomeScreen } from './screens/home/HomeScreen';
@@ -46,6 +46,8 @@ export function App() {
     void loadAppInfo();
     void loadSettings();
     void checkForUpdates();
+    const timer = window.setInterval(() => void checkForUpdates(), 30 * 60_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -106,20 +108,45 @@ export function App() {
           <div className="update-banner-text">
             <Icon name="sparkle" size={16} />
             <span>
-              Nouvelle version <strong>v{update.info.latestVersion}</strong> disponible
-              <span className="update-banner-cur"> (actuelle : v{update.info.currentVersion})</span>
+              {update.status === 'installing' ? (
+                update.progress?.phase === 'launching' ? (
+                  <>Lancement de l’installateur <strong>v{update.info.latestVersion}</strong>…</>
+                ) : (
+                  <>
+                    Téléchargement de <strong>v{update.info.latestVersion}</strong>…{' '}
+                    {update.progress?.fraction != null
+                      ? `${Math.round(update.progress.fraction * 100)} %`
+                      : update.progress
+                        ? formatBytes(update.progress.receivedBytes)
+                        : ''}
+                  </>
+                )
+              ) : update.message ? (
+                update.message
+              ) : update.status === 'error' && update.error ? (
+                update.error
+              ) : (
+                <>
+                  Nouvelle version <strong>v{update.info.latestVersion}</strong> disponible
+                  <span className="update-banner-cur"> (actuelle : v{update.info.currentVersion})</span>
+                </>
+              )}
             </span>
           </div>
           <div className="update-banner-actions">
-            <Button small variant="solid" icon="external" onClick={() => void call('app:open-external', update.info!.downloadUrl)}>
-              Télécharger la mise à jour
-            </Button>
-            {update.info.downloadUrl !== update.info.releaseUrl && (
-              <Button small onClick={() => void call('app:open-external', update.info!.releaseUrl)}>
-                Notes de version
+            {update.status === 'installing' ? (
+              <Spinner />
+            ) : (
+              <Button small variant="solid" icon="refresh" onClick={() => void installUpdate()}>
+                Mettre à jour maintenant
               </Button>
             )}
-            <IconButton icon="close" label="Fermer la notification" onClick={() => dismissUpdate(update.info!.latestVersion)} />
+            <Button small onClick={() => void call('app:open-external', update.info!.releaseUrl)}>
+              Notes de version
+            </Button>
+            {update.status !== 'installing' && (
+              <IconButton icon="close" label="Fermer la notification" onClick={() => dismissUpdate(update.info!.latestVersion)} />
+            )}
           </div>
         </div>
       )}

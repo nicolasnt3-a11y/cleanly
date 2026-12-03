@@ -17,6 +17,7 @@ import type {
   SettingsPatch,
   SmartScanResult,
   UpdateCheckResult,
+  UpdateDownloadProgress,
 } from '../../../shared/types';
 import { call, errorMessage, onEvent } from '../api';
 import { createStore } from './createStore';
@@ -154,8 +155,10 @@ export function setVerdicts(list: AiVerdict[], summary: string | null): void {
 
 /* ── Mises à jour ── */
 export interface UpdateState {
-  status: 'idle' | 'checking' | 'done' | 'error';
+  status: 'idle' | 'checking' | 'done' | 'installing' | 'error';
   info: UpdateCheckResult | null;
+  progress: UpdateDownloadProgress | null;
+  message: string | null;
   error: string | null;
   dismissedVersion: string | null;
 }
@@ -163,17 +166,39 @@ export interface UpdateState {
 export const updateStore = createStore<UpdateState>({
   status: 'idle',
   info: null,
+  progress: null,
+  message: null,
   error: null,
   dismissedVersion: null,
 });
 
+onEvent('event:update-progress', (p) => {
+  updateStore.set((s) => ({ ...s, progress: p }));
+});
+
 export async function checkForUpdates(): Promise<void> {
-  if (updateStore.get().status === 'checking') return;
-  updateStore.set((s) => ({ ...s, status: 'checking', error: null }));
+  const st = updateStore.get().status;
+  if (st === 'checking' || st === 'installing') return;
+  updateStore.set((s) => ({ ...s, status: 'checking', error: null, message: null }));
   try {
     const r = await call('app:check-update');
     if (r.ok) {
       updateStore.set((s) => ({ ...s, status: 'done', info: r.value, error: null }));
+    } else {
+      updateStore.set((s) => ({ ...s, status: 'error', error: r.error }));
+    }
+  } catch (err) {
+    updateStore.set((s) => ({ ...s, status: 'error', error: errorMessage(err) }));
+  }
+}
+
+export async function installUpdate(): Promise<void> {
+  if (updateStore.get().status === 'installing') return;
+  updateStore.set((s) => ({ ...s, status: 'installing', progress: null, error: null, message: null }));
+  try {
+    const r = await call('app:install-update');
+    if (r.ok) {
+      updateStore.set((s) => ({ ...s, status: 'done', message: r.value.message, error: null }));
     } else {
       updateStore.set((s) => ({ ...s, status: 'error', error: r.error }));
     }

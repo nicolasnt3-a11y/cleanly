@@ -202,6 +202,9 @@ export function registerIpc({ window, trustedUrl }: IpcOptions): void {
 
   handle('app:info', () => appInfo());
   handle('app:check-update', async () => updates.checkForUpdates((await appInfo()).version));
+  handle('app:install-update', async () =>
+    updates.downloadAndInstallUpdate((await appInfo()).version, (p) => emit('event:update-progress', p)),
+  );
 
   handle('app:open-external', async (rawUrl) => {
     let url: URL;

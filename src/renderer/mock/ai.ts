@@ -104,13 +104,17 @@ export function createAiMocks(_ctx: MockContext): MockHandlers {
       return {
         ok: true,
         value: {
-          currentVersion: '0.2.0',
-          latestVersion: '0.2.0',
+          currentVersion: '0.4.0',
+          latestVersion: '0.4.0',
           updateAvailable: false,
           downloadUrl: 'https://github.com/nicolasnt3-a11y/cleanly/releases/latest',
           releaseUrl: 'https://github.com/nicolasnt3-a11y/cleanly/releases/latest',
         },
       };
+    },
+    'app:install-update': async () => {
+      await delay(800);
+      return { ok: true, value: { started: false, message: 'Mise à jour simulée en mode démo.' } };
     },
   };
 }

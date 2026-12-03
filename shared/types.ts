@@ -525,6 +525,20 @@ export interface UpdateCheckResult {
   publishedAt?: string;
 }
 
+export interface UpdateDownloadProgress {
+  phase: 'downloading' | 'launching' | 'done';
+  receivedBytes: Bytes;
+  totalBytes: Bytes;
+  /** 0..1, ou null si taille inconnue. */
+  fraction: number | null;
+}
+
+export interface UpdateInstallResult {
+  /** true si l'installateur a été téléchargé et lancé. */
+  started: boolean;
+  message: string;
+}
+
 /* ──────────────────────────── Contrat IPC ──────────────────────────── */
 
 /**
@@ -535,6 +549,8 @@ export interface IpcContract {
   'app:info': { args: []; result: AppInfo };
   /** Vérifie sur GitHub Releases si une version plus récente de Cleanly est disponible. */
   'app:check-update': { args: []; result: Result<UpdateCheckResult> };
+  /** Télécharge la dernière version dans l'app et lance l'installateur automatiquement. */
+  'app:install-update': { args: []; result: Result<UpdateInstallResult> };
   /** Ouvre une URL HTTPS dans le navigateur système. Toute autre URL est refusée. */
   'app:open-external': { args: [url: string]; result: Result<null> };
   /** Affiche un élément de scan dans l'Explorateur / le Finder. */
@@ -585,6 +601,7 @@ export type IpcResult<C extends IpcChannel> = IpcContract[C]['result'];
 export const IPC_CHANNELS = [
   'app:info',
   'app:check-update',
+  'app:install-update',
   'app:open-external',
   'app:reveal-item',
   'disk:drives',
@@ -621,10 +638,11 @@ void _exhaustive;
 
 export interface IpcEvents {
   'event:progress': ScanProgress;
+  'event:update-progress': UpdateDownloadProgress;
 }
 
 export type IpcEventName = keyof IpcEvents;
-export const IPC_EVENTS = ['event:progress'] as const satisfies readonly IpcEventName[];
+export const IPC_EVENTS = ['event:progress', 'event:update-progress'] as const satisfies readonly IpcEventName[];
 
 /* ───────────────────── API exposée à l'interface (preload) ───────────────────── */
 
