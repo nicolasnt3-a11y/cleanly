@@ -5,7 +5,7 @@
  * Rien n'est forcé ; la liste est relue après l'opération.
  */
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import type { InstalledApp, Platform } from '../../../../shared/types';
+import type { AppLeftoversResult, InstalledApp, Platform } from '../../../../shared/types';
 import { call, errorMessage } from '../../api';
 import { useStore } from '../../state/createStore';
 import { appStore } from '../../state/stores';
@@ -67,6 +67,9 @@ export function AppsScreen() {
   const [confirm, setConfirm] = useState<InstalledApp | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [flash, setFlash] = useState<Flash>(null);
+  const [leftovers, setLeftovers] = useState<{ appName: string; data: AppLeftoversResult } | null>(null);
+  const [leftoverBusy, setLeftoverBusy] = useState(false);
+  const [lastUninstalled, setLastUninstalled] = useState<{ name: string; publisher?: string } | null>(null);
 
   const load = useCallback(async (initial = false) => {
     if (initial) setStatus('loading');
@@ -99,9 +102,50 @@ export function AppsScreen() {
     return sortApps(filtered, sort);
   }, [apps, deferredQuery, sort]);
 
+  const scanLeftovers = async (name: string, publisher?: string) => {
+    setLeftoverBusy(true);
+    try {
+      const data = await call('apps:leftovers', name, publisher);
+      if (data.items.length > 0) setLeftovers({ appName: name, data });
+      else {
+        setLeftovers(null);
+        setFlash({ tone: 'ok', text: `Aucun résidu trouvé dans AppData pour ${name}.` });
+      }
+    } catch {
+      /* silencieux */
+    } finally {
+      setLeftoverBusy(false);
+    }
+  };
+
+  const trashLeftovers = async () => {
+    if (!leftovers || leftoverBusy) return;
+    setLeftoverBusy(true);
+    try {
+      const r = await call('apps:trash-leftovers', {
+        scanId: leftovers.data.scanId,
+        itemIds: leftovers.data.items.map((i) => i.id),
+      });
+      setFlash({
+        tone: r.trashedCount > 0 ? 'ok' : 'info',
+        text:
+          r.trashedCount > 0
+            ? `${r.trashedCount} dossier${r.trashedCount > 1 ? 's' : ''} résiduel${r.trashedCount > 1 ? 's' : ''} de ${leftovers.appName} envoyé${r.trashedCount > 1 ? 's' : ''} à la Corbeille (${formatBytes(r.freedBytes)}).`
+            : 'Aucun résidu n’a pu être envoyé à la Corbeille.',
+      });
+      setLeftovers(null);
+    } catch (err) {
+      setFlash({ tone: 'bad', text: errorMessage(err) });
+    } finally {
+      setLeftoverBusy(false);
+    }
+  };
+
   const uninstall = async (app: InstalledApp) => {
     setConfirm(null);
     setFlash(null);
+    setLeftovers(null);
+    setLastUninstalled(null);
     setBusyId(app.id);
     try {
       const res = await call('apps:uninstall', app.id);
@@ -109,8 +153,10 @@ export function AppsScreen() {
         setFlash({ tone: 'ok', text: res.message });
         setApps((list) => list.filter((a) => a.id !== app.id));
         void load();
+        void scanLeftovers(app.name, app.publisher);
       } else if (res.started) {
         setFlash({ tone: 'info', text: res.message });
+        setLastUninstalled({ name: app.name, publisher: app.publisher });
       } else {
         setFlash({ tone: 'bad', text: res.message });
       }
@@ -207,14 +253,43 @@ export function AppsScreen() {
                 <Icon name={flash.tone === 'ok' ? 'check' : flash.tone === 'info' ? 'info' : 'warn'} size={16} />
                 <span>{flash.text}</span>
                 {flash.tone === 'info' && (
-                  <Button small onClick={() => void load()} disabled={refreshing}>
-                    Actualiser la liste
-                  </Button>
+                  <>
+                    <Button small onClick={() => void load()} disabled={refreshing}>
+                      Actualiser la liste
+                    </Button>
+                    {lastUninstalled && (
+                      <Button
+                        small
+                        icon="clean"
+                        disabled={leftoverBusy}
+                        onClick={() => void scanLeftovers(lastUninstalled.name, lastUninstalled.publisher)}
+                      >
+                        Rechercher les résidus
+                      </Button>
+                    )}
+                  </>
                 )}
                 <button type="button" className="ap-flash-x" aria-label="Fermer le message" onClick={() => setFlash(null)}>
                   <Icon name="close" size={14} />
                 </button>
               </p>
+            )}
+            {leftovers && (
+              <div className="notice ap-flash-info" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <Icon name="clean" size={16} />
+                <span style={{ flex: 1, minWidth: 220 }}>
+                  <b>{leftovers.data.items.length} dossier{leftovers.data.items.length > 1 ? 's' : ''} résiduel{leftovers.data.items.length > 1 ? 's' : ''}</b>{' '}
+                  pour {leftovers.appName} (
+                  {formatBytes(leftovers.data.items.reduce((s, i) => s + i.sizeBytes, 0))}) :{' '}
+                  {leftovers.data.items.map((i) => i.name).join(', ')}
+                </span>
+                <Button small variant="solid" icon="trash" disabled={leftoverBusy} onClick={() => void trashLeftovers()}>
+                  {leftoverBusy ? 'Envoi…' : 'Mettre à la Corbeille'}
+                </Button>
+                <Button small disabled={leftoverBusy} onClick={() => setLeftovers(null)}>
+                  Ignorer
+                </Button>
+              </div>
             )}
             {loadError && (
               <p className="notice ap-flash-bad">

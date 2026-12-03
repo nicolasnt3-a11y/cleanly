@@ -78,7 +78,16 @@ async function buildProtection(): Promise<Protection> {
     const sysRootRaw = env('SystemRoot') ?? env('windir') ?? sysDrive + '\\Windows';
     const sysRoot = /^[A-Za-z]:\\/.test(sysRootRaw) ? sysRootRaw : sysDrive + '\\Windows';
     await both(subtrees, sysRoot);
-    for (const sub of ['Temp', 'SoftwareDistribution\\Download', 'Minidump']) await both(allowedWithin, joinChild(sysRoot, sub));
+    for (const sub of [
+      'Temp',
+      'SoftwareDistribution\\Download',
+      'Minidump',
+      'Logs\\CBS',
+      'Logs\\DISM',
+      'Panther',
+      'ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache',
+    ])
+      await both(allowedWithin, joinChild(sysRoot, sub));
 
     await both(subtrees, env('ProgramFiles') ?? sysDrive + '\\Program Files');
     await both(subtrees, env('ProgramFiles(x86)') ?? sysDrive + '\\Program Files (x86)');
@@ -88,6 +97,7 @@ async function buildProtection(): Promise<Protection> {
     for (const sub of ['ReportArchive', 'ReportQueue']) {
       await both(allowedWithin, joinChild(programData, 'Microsoft\\Windows\\WER\\' + sub));
     }
+    await both(allowedWithin, joinChild(programData, 'NVIDIA Corporation\\Downloader'));
     for (const sub of ['Recovery', 'Boot', 'Config.Msi', 'PerfLogs', 'Documents and Settings', 'System Volume Information', 'MSOCache']) {
       subtrees.push(joinChild(sysDrive + '\\', sub));
     }

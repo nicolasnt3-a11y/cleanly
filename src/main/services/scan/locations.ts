@@ -19,6 +19,8 @@ export interface Location {
   admin?: boolean;
   /** Sous-arbres à ignorer (déjà comptés dans une autre catégorie). */
   exclude?: string[];
+  /** Si défini, seuls les fichiers dont le nom correspond sont inclus (ex. thumbcache_*.db). */
+  filePattern?: RegExp;
 }
 
 export interface CategoryDef {
@@ -36,7 +38,17 @@ export interface CategoryDef {
 }
 
 export const WIN_CATEGORIES: readonly WinCleanCategoryId[] = [
-  'win-user-temp', 'win-system-temp', 'browser-cache', 'app-cache', 'crash-dumps', 'win-update', 'dev-cache', 'recycle-bin', 'old-downloads',
+  'win-user-temp',
+  'win-system-temp',
+  'browser-cache',
+  'app-cache',
+  'win-thumbnails',
+  'crash-dumps',
+  'win-logs',
+  'win-update',
+  'dev-cache',
+  'recycle-bin',
+  'old-downloads',
 ];
 export const MAC_CATEGORIES: readonly MacCleanCategoryId[] = [
   'mac-user-caches', 'mac-logs', 'browser-cache', 'xcode-derived-data', 'dev-cache', 'mac-trash', 'old-downloads',
@@ -103,7 +115,16 @@ function winDirs() {
 }
 
 const CHROMIUM_PROFILE = /^(Default|Profile \d+|Guest Profile|System Profile)$/i;
-const CHROMIUM_PROFILE_CACHES = ['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache'];
+const CHROMIUM_PROFILE_CACHES = [
+  'Cache',
+  'Code Cache',
+  'GPUCache',
+  'DawnCache',
+  'DawnGraphiteCache',
+  'DawnWebGPUCache',
+  'Service Worker\\CacheStorage',
+  'Service Worker\\ScriptCache',
+];
 const CHROMIUM_USERDATA_CACHES = ['GrShaderCache', 'ShaderCache', 'GraphiteDawnCache'];
 
 async function chromiumCaches(userData: string): Promise<Location[]> {
@@ -158,25 +179,38 @@ async function currentUserSid(): Promise<string | null> {
 
 async function deriveWin(id: WinCleanCategoryId, settings: Settings): Promise<CategoryDef | null> {
   const d = winDirs();
-  const base = { mode: 'permanent' as DeleteMode, requiresAdmin: false, defaultSelected: true, minAgeMs: DAY };
+  // Les caches dédiés sont nettoyables immédiatement (minAgeMs: 0) ; les fichiers ouverts restent protégés par verrouillage.
+  // Les dossiers temporaires génériques (%TEMP%, Windows\Temp) conservent la règle stricte des 24 h.
+  const base = { mode: 'permanent' as DeleteMode, requiresAdmin: false, defaultSelected: true, minAgeMs: 0 };
   switch (id) {
     case 'win-user-temp':
-      return { ...base, id, label: 'Fichiers temporaires utilisateur', description: '%TEMP% · modifiés il y a plus de 24 h', locations: await existing([children(d.temp)]) };
+      return { ...base, minAgeMs: DAY, id, label: 'Fichiers temporaires utilisateur', description: '%TEMP% · modifiés il y a plus de 24 h', locations: await existing([children(d.temp)]) };
     case 'win-system-temp':
-      return { ...base, id, label: 'Fichiers temporaires Windows', description: joinChild(d.sysRoot, 'Temp'), requiresAdmin: true, locations: await existing([children(joinChild(d.sysRoot, 'Temp'), true)]) };
+      return { ...base, minAgeMs: DAY, id, label: 'Fichiers temporaires Windows', description: `${joinChild(d.sysRoot, 'Temp')} · plus de 24 h`, requiresAdmin: true, locations: await existing([children(joinChild(d.sysRoot, 'Temp'), true)]) };
     case 'browser-cache': {
+      const operaCaches = async (baseDir: string): Promise<Location[]> => {
+        if (!(await isRealDir(baseDir))) return [];
+        return existing([
+          ...CHROMIUM_PROFILE_CACHES.map((c) => self(joinChild(baseDir, c))),
+          ...CHROMIUM_USERDATA_CACHES.map((c) => self(joinChild(baseDir, c))),
+        ]);
+      };
       const sets: Array<[string, Location[]]> = [
         ['Chrome', await chromiumCaches(joinChild(d.local, 'Google\\Chrome\\User Data'))],
         ['Edge', await chromiumCaches(joinChild(d.local, 'Microsoft\\Edge\\User Data'))],
         ['Brave', await chromiumCaches(joinChild(d.local, 'BraveSoftware\\Brave-Browser\\User Data'))],
         ['Vivaldi', await chromiumCaches(joinChild(d.local, 'Vivaldi\\User Data'))],
+        ['Opera', await operaCaches(joinChild(d.local, 'Opera Software\\Opera Stable'))],
+        ['Opera GX', await operaCaches(joinChild(d.local, 'Opera Software\\Opera GX Stable'))],
+        ['Arc', await chromiumCaches(joinChild(d.local, 'Packages\\TheBrowserCompany.Arc_ttt1ap7aakyb4\\LocalCache\\Local\\Arc\\User Data'))],
         ['Chromium', await chromiumCaches(joinChild(d.local, 'Chromium\\User Data'))],
         ['Firefox', await firefoxCaches(joinChild(d.local, 'Mozilla\\Firefox\\Profiles'), 'cache2')],
+        ['Zen', await firefoxCaches(joinChild(d.local, 'zen\\Profiles'), 'cache2')],
       ];
       const found = sets.filter(([, l]) => l.length > 0);
       return {
         ...base, id, label: 'Caches des navigateurs',
-        description: found.length ? found.map(([n]) => n).join(' · ') : 'Aucun navigateur détecté',
+        description: found.length ? `${found.map(([n]) => n).join(' · ')} (incluant Service Workers)` : 'Aucun navigateur détecté',
         locations: found.flatMap(([, l]) => l),
       };
     }
@@ -185,20 +219,50 @@ async function deriveWin(id: WinCleanCategoryId, settings: Settings): Promise<Ca
         ...electronCaches(joinChild(d.roaming, 'discord')),
         ...electronCaches(joinChild(d.roaming, 'Slack')),
         ...electronCaches(joinChild(d.roaming, 'Code')),
+        self(joinChild(d.roaming, 'Code\\CachedExtensionVSIXs')),
+        self(joinChild(d.roaming, 'Code\\logs')),
+        ...electronCaches(joinChild(d.roaming, 'Cursor')),
+        self(joinChild(d.roaming, 'Cursor\\CachedExtensionVSIXs')),
+        ...electronCaches(joinChild(d.roaming, 'Windsurf')),
+        ...electronCaches(joinChild(d.roaming, 'Notion')),
+        ...electronCaches(joinChild(d.roaming, 'obsidian')),
+        ...electronCaches(joinChild(d.roaming, 'Figma')),
         ...electronCaches(joinChild(d.roaming, 'Microsoft\\Teams')),
         ...electronCaches(joinChild(d.local, 'Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\Default')),
         self(joinChild(d.local, 'Spotify\\Data')),
+        self(joinChild(d.local, 'Spotify\\Storage')),
+        self(joinChild(d.local, 'Steam\\htmlcache')),
+        self(joinChild(d.local, 'EpicGamesLauncher\\Saved\\webcache')),
+        self(joinChild(d.local, 'EpicGamesLauncher\\Saved\\webcache_4430')),
+        self(joinChild(d.local, 'Battle.net\\BrowserCache')),
+        self(joinChild(d.local, 'Electronic Arts\\EA Desktop\\CEF\\BrowserCache')),
+        self(joinChild(d.local, 'Ubisoft Game Launcher\\cache')),
+        self(joinChild(d.roaming, 'Adobe\\Common\\Media Cache Files')),
+        self(joinChild(d.roaming, 'Adobe\\Common\\Media Cache')),
+        self(joinChild(d.roaming, 'Zoom\\data')),
         self(joinChild(d.local, 'Microsoft\\Windows\\INetCache')),
         self(joinChild(d.local, 'D3DSCache')),
+        self(joinChild(d.local, 'Intel\\ShaderCache')),
         self(joinChild(d.local, 'NVIDIA\\DXCache')),
         self(joinChild(d.local, 'NVIDIA\\GLCache')),
         self(joinChild(d.roaming, 'NVIDIA\\ComputeCache')),
+        self(joinChild(d.programData, 'NVIDIA Corporation\\Downloader'), true),
         self(joinChild(d.local, 'AMD\\DxCache')),
         self(joinChild(d.local, 'AMD\\DxcCache')),
         self(joinChild(d.local, 'AMD\\VkCache')),
       ];
-      return { ...base, id, label: "Caches d'applications", description: 'Discord, Slack, VS Code, Teams, Spotify, caches graphiques…', locations: await existing(locs) };
+      return { ...base, id, label: "Caches d'applications", description: 'Discord, VS Code, Cursor, Teams, Spotify, Steam, Adobe, GPU…', locations: await existing(locs) };
     }
+    case 'win-thumbnails':
+      return {
+        ...base,
+        id,
+        label: 'Cache des miniatures & icônes',
+        description: 'Explorateur Windows (thumbcache & iconcache)',
+        locations: await existing([
+          { root: joinChild(d.local, 'Microsoft\\Windows\\Explorer'), itemize: 'children', filePattern: /^(thumbcache|iconcache)_.*\.db$/i },
+        ]),
+      };
     case 'crash-dumps': {
       const wer = (b: string) => joinChild(b, 'Microsoft\\Windows\\WER');
       const locs: Location[] = [
@@ -211,20 +275,49 @@ async function deriveWin(id: WinCleanCategoryId, settings: Settings): Promise<Ca
       ];
       return { ...base, id, label: 'Vidages sur incident', description: 'CrashDumps · rapports d’erreurs Windows (WER) · Minidump', locations: await existing(locs) };
     }
-    case 'win-update':
+    case 'win-logs': {
+      const locs: Location[] = [
+        children(joinChild(d.sysRoot, 'Logs\\CBS'), true),
+        children(joinChild(d.sysRoot, 'Logs\\DISM'), true),
+        children(joinChild(d.sysRoot, 'Panther'), true),
+      ];
       return {
-        ...base, id, label: 'Téléchargements Windows Update', description: 'SoftwareDistribution\\Download', requiresAdmin: true,
-        locations: await existing([children(joinChild(d.sysRoot, 'SoftwareDistribution\\Download'), true)]),
+        ...base,
+        id,
+        label: 'Journaux système Windows',
+        description: 'Logs CBS · DISM · Panther',
+        requiresAdmin: true,
+        locations: await existing(locs),
       };
+    }
+    case 'win-update': {
+      const locs: Location[] = [
+        children(joinChild(d.sysRoot, 'SoftwareDistribution\\Download'), true),
+        children(joinChild(d.sysRoot, 'ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache'), true),
+      ];
+      return {
+        ...base, id, label: 'Téléchargements Windows Update', description: 'SoftwareDistribution · Delivery Optimization', requiresAdmin: true,
+        locations: await existing(locs),
+      };
+    }
     case 'dev-cache': {
+      const jetbrainsBase = joinChild(d.local, 'JetBrains');
+      const jetbrainsLocs = (await subDirs(jetbrainsBase)).map((sub) => self(joinChild(joinChild(jetbrainsBase, sub), 'caches')));
       const locs = [
         self(joinChild(d.local, 'npm-cache')),
+        self(joinChild(d.local, 'pnpm\\store')),
         self(joinChild(d.local, 'pip\\Cache')),
+        self(joinChild(d.local, 'uv\\cache')),
         self(joinChild(d.local, 'Yarn\\Cache')),
         self(joinChild(d.local, 'Yarn\\Berry\\cache')),
+        self(joinChild(d.home, '.bun\\install\\cache')),
         self(joinChild(d.local, 'NuGet\\v3-cache')),
+        self(joinChild(d.home, '.cargo\\registry\\cache')),
+        self(joinChild(d.local, 'go-build')),
+        self(joinChild(d.home, '.gradle\\caches')),
+        ...jetbrainsLocs,
       ];
-      return { ...base, id, label: 'Caches de développement', description: 'npm · pip · Yarn · NuGet', locations: await existing(locs) };
+      return { ...base, id, label: 'Caches de développement', description: 'npm · pnpm · pip · uv · Yarn · Bun · Cargo · Go · Gradle · JetBrains', locations: await existing(locs) };
     }
     case 'recycle-bin': {
       const sid = await currentUserSid();
@@ -268,13 +361,13 @@ function macDevCacheRoots(): string[] {
 
 async function deriveMac(id: MacCleanCategoryId, settings: Settings): Promise<CategoryDef | null> {
   const d = macDirs();
-  const base = { mode: 'permanent' as DeleteMode, requiresAdmin: false, defaultSelected: true, minAgeMs: DAY };
+  const base = { mode: 'permanent' as DeleteMode, requiresAdmin: false, defaultSelected: true, minAgeMs: 0 };
   switch (id) {
     case 'mac-user-caches': {
       // Caches sensibles à l'état en cours (iCloud, téléchargements en arrière-plan) : jamais touchés.
       const keep = ['CloudKit', 'com.apple.bird', 'com.apple.nsurlsessiond', 'com.apple.cloudd'].map((s) => joinChild(d.caches, s));
       return {
-        ...base, id, label: 'Caches utilisateur', description: '~/Library/Caches (hors navigateurs)',
+        ...base, minAgeMs: DAY, id, label: 'Caches utilisateur', description: '~/Library/Caches (hors navigateurs · plus de 24 h)',
         locations: await existing([{ root: d.caches, itemize: 'children', exclude: [...macBrowserCacheRoots(), ...macDevCacheRoots(), ...keep] }]),
       };
     }
@@ -294,8 +387,18 @@ async function deriveMac(id: MacCleanCategoryId, settings: Settings): Promise<Ca
         locations: await existing([children(joinChild(d.lib, 'Developer/Xcode/DerivedData'))]),
       };
     case 'dev-cache': {
-      const locs = [self(joinChild(d.home, '.npm/_cacache')), ...macDevCacheRoots().map((r) => self(r)), self(joinChild(d.home, '.yarn/berry/cache'))];
-      return { ...base, id, label: 'Caches de développement', description: 'npm · pip · Yarn', locations: await existing(locs) };
+      const locs = [
+        self(joinChild(d.home, '.npm/_cacache')),
+        self(joinChild(d.lib, 'pnpm/store')),
+        ...macDevCacheRoots().map((r) => self(r)),
+        self(joinChild(d.caches, 'uv')),
+        self(joinChild(d.home, '.yarn/berry/cache')),
+        self(joinChild(d.home, '.bun/install/cache')),
+        self(joinChild(d.home, '.cargo/registry/cache')),
+        self(joinChild(d.caches, 'go-build')),
+        self(joinChild(d.home, '.gradle/caches')),
+      ];
+      return { ...base, id, label: 'Caches de développement', description: 'npm · pnpm · pip · uv · Yarn · Bun · Cargo · Go · Gradle', locations: await existing(locs) };
     }
     case 'mac-trash':
       return {

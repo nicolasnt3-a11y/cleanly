@@ -7,6 +7,8 @@ import type { DriveInfo } from '../../../../shared/types';
 import { getDrives } from '../../safety/drives';
 
 export { scanCleanupCategories, runClean, runStartupClean } from './cleanup';
+export { detectRunningCacheApps, closeRunningCacheApps } from './running-apps';
+export { runAdminClean } from './admin-clean';
 export { diskBreakdown, spaceLevel } from './spacemap';
 export { findLargeFiles, findDuplicates, trashItems, resolveScanItemPath } from './files';
 

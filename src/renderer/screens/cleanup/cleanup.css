@@ -376,3 +376,57 @@ details.cu-summary-note {
     display: none;
   }
 }
+
+/* Nettoyage administrateur & avertissement applis ouvertes */
+.cu-admin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.cu-admin-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.cu-admin-head .ic {
+  color: var(--accent);
+}
+.cu-admin-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.cu-admin-opt input {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+.cu-admin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cu-admin-msg.ok {
+  color: var(--ok);
+}
+.cu-admin-msg.bad {
+  color: var(--bad);
+}
+.cu-dlg-running {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cu-dlg-running p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

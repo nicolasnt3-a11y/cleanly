@@ -73,7 +73,9 @@ export type WinCleanCategoryId =
   | 'win-system-temp'
   | 'browser-cache'
   | 'app-cache'
+  | 'win-thumbnails'
   | 'crash-dumps'
+  | 'win-logs'
   | 'win-update'
   | 'dev-cache'
   | 'recycle-bin'
@@ -200,6 +202,40 @@ export interface CleanResult {
   /** Catégories ignorées car elles exigent des droits administrateur. */
   needsAdminCategoryIds: CleanCategoryId[];
   errors: string[];
+}
+
+export interface RunningCacheApp {
+  /** Identifiant de processus (ex. « chrome », « Discord »). */
+  processName: string;
+  /** Nom lisible affiché à l'utilisateur. */
+  label: string;
+  categoryId: CleanCategoryId;
+}
+
+export interface AdminCleanRequest {
+  categoryIds: CleanCategoryId[];
+  /** Exécute aussi `DISM /Online /Cleanup-Image /StartComponentCleanup` (Windows). */
+  includeDism?: boolean;
+}
+
+export interface AdminCleanResult {
+  ok: boolean;
+  declined?: boolean;
+  freedBytes: Bytes;
+  dismRan?: boolean;
+  message: string;
+}
+
+export interface AppLeftoverItem {
+  id: string;
+  name: string;
+  path: string;
+  sizeBytes: Bytes;
+}
+
+export interface AppLeftoversResult {
+  scanId: string;
+  items: AppLeftoverItem[];
 }
 
 /* ───────────────────────── Carte d'espace ───────────────────────── */
@@ -509,6 +545,12 @@ export interface IpcContract {
   'scan:smart': { args: []; result: SmartScanResult };
   'scan:cancel': { args: []; result: null };
   'clean:run': { args: [request: CleanRequest]; result: CleanResult };
+  /** Détecte les navigateurs/applis ouverts qui verrouillent les caches des catégories choisies. */
+  'clean:running-apps': { args: [categoryIds: CleanCategoryId[]]; result: RunningCacheApp[] };
+  /** Ferme proprement les navigateurs/applis listés avant de nettoyer leurs caches. */
+  'clean:close-apps': { args: [processNames: string[]]; result: { closed: string[]; failed: string[] } };
+  /** Nettoyage système élevé (une seule invite UAC) pour les catégories Admin et/ou WinSxS. */
+  'clean:run-admin': { args: [request: AdminCleanRequest]; result: AdminCleanResult };
 
   'space:level': { args: [root: SpaceRoot, nodeId: string | null]; result: SpaceLevel };
   'files:large': { args: [request: LargeFilesRequest]; result: LargeFilesResult };
@@ -520,6 +562,10 @@ export interface IpcContract {
 
   'apps:list': { args: []; result: InstalledApp[] };
   'apps:uninstall': { args: [appId: string]; result: UninstallResult };
+  /** Recherche les dossiers résiduels laissés par une application après désinstallation. */
+  'apps:leftovers': { args: [appName: string, publisher?: string]; result: AppLeftoversResult };
+  /** Envoie les résidus sélectionnés à la Corbeille système. */
+  'apps:trash-leftovers': { args: [request: TrashItemsRequest]; result: TrashItemsResult };
 
   'protection:report': { args: []; result: ProtectionReport };
 
@@ -545,6 +591,9 @@ export const IPC_CHANNELS = [
   'scan:smart',
   'scan:cancel',
   'clean:run',
+  'clean:running-apps',
+  'clean:close-apps',
+  'clean:run-admin',
   'space:level',
   'files:large',
   'files:duplicates',
@@ -553,6 +602,8 @@ export const IPC_CHANNELS = [
   'startup:toggle',
   'apps:list',
   'apps:uninstall',
+  'apps:leftovers',
+  'apps:trash-leftovers',
   'protection:report',
   'ai:review',
   'ai:test-key',

@@ -523,5 +523,26 @@ export function createScanMocks(ctx: MockContext): MockHandlers {
       }
       return { trashedCount: trashed, freedBytes: freed, failed };
     },
+
+    'clean:running-apps': async (categoryIds) => {
+      const out: Array<{ processName: string; label: string; categoryId: (typeof categoryIds)[number] }> = [];
+      if (categoryIds.includes('browser-cache')) out.push({ processName: 'chrome', label: 'Google Chrome', categoryId: 'browser-cache' });
+      return out;
+    },
+
+    'clean:close-apps': async (processNames) => {
+      await delay(300);
+      return { closed: processNames, failed: [] };
+    },
+
+    'clean:run-admin': async (req) => {
+      await delay(1200);
+      return {
+        ok: true,
+        freedBytes: req.includeDism ? 3.4 * GB : 1.1 * GB,
+        dismRan: !!req.includeDism,
+        message: req.includeDism ? 'Nettoyage système et WinSxS (DISM) terminé (démo).' : 'Nettoyage système administrateur terminé (démo).',
+      };
+    },
   };
 }

@@ -70,8 +70,8 @@ function oneOf<T extends string>(v: unknown, allowed: readonly T[], what: string
 }
 
 const CATEGORY_IDS: readonly CleanCategoryId[] = [
-  'win-user-temp', 'win-system-temp', 'browser-cache', 'app-cache', 'crash-dumps', 'win-update', 'dev-cache',
-  'recycle-bin', 'old-downloads', 'mac-user-caches', 'mac-logs', 'xcode-derived-data', 'mac-trash',
+  'win-user-temp', 'win-system-temp', 'browser-cache', 'app-cache', 'win-thumbnails', 'crash-dumps', 'win-logs',
+  'win-update', 'dev-cache', 'recycle-bin', 'old-downloads', 'mac-user-caches', 'mac-logs', 'xcode-derived-data', 'mac-trash',
 ];
 const PROVIDERS: readonly AiProvider[] = ['anthropic', 'openai', 'google'];
 const AI_CONTEXTS = [...CATEGORY_IDS, 'large-file', 'duplicate', 'space-map'] as const;
@@ -289,6 +289,25 @@ export function registerIpc({ window, trustedUrl }: IpcOptions): void {
     );
   });
 
+  handle('clean:running-apps', (rawIds) => {
+    const list = (Array.isArray(rawIds) ? rawIds : fail('categoryIds')).map((c) => oneOf(c, CATEGORY_IDS, 'categoryId'));
+    return scan.detectRunningCacheApps([...new Set(list)]);
+  });
+
+  handle('clean:close-apps', (rawNames) => {
+    if (!Array.isArray(rawNames) || rawNames.length > 32) fail('processNames');
+    return scan.closeRunningCacheApps(rawNames.map((n, i) => str(n, `processNames[${i}]`, 64)));
+  });
+
+  handle('clean:run-admin', async (raw) => {
+    const o = obj(raw, 'request');
+    const categoryIds = (Array.isArray(o.categoryIds) ? o.categoryIds : fail('categoryIds')).map((c) =>
+      oneOf(c, CATEGORY_IDS, 'categoryId'),
+    );
+    const includeDism = optional(o.includeDism, (x) => bool(x, 'includeDism'));
+    return scan.runAdminClean({ categoryIds: [...new Set(categoryIds)], includeDism }, await settings.getSettings());
+  });
+
   handle('space:level', (root, nodeId) =>
     scan.spaceLevel(spaceRoot(root), nodeId === null ? null : id(nodeId, 'nodeId'), newContext()),
   );
@@ -329,6 +348,13 @@ export function registerIpc({ window, trustedUrl }: IpcOptions): void {
 
   handle('apps:list', () => system.listInstalledApps());
   handle('apps:uninstall', (appId) => system.uninstallApp(id(appId, 'appId')));
+  handle('apps:leftovers', (appName, publisher) =>
+    system.appLeftovers(str(appName, 'appName', 256), optional(publisher, (x) => str(x, 'publisher', 256))),
+  );
+  handle('apps:trash-leftovers', (raw) => {
+    const o = obj(raw, 'request');
+    return system.trashLeftovers({ scanId: id(o.scanId, 'scanId'), itemIds: ids(o.itemIds, 'itemIds', 200) });
+  });
 
   handle('protection:report', () => system.protectionReport());
 

@@ -16,7 +16,8 @@ import { type CategoryDef, type Location, deriveCategory, platformCategories } f
 import { type CachedItem, Limiter, getScan, mapLimit, newId, putScan, throttledProgress } from './util';
 import { walk } from './walk';
 
-const SCAN_BUDGET_MS = 45_000;
+/** Budget individuel par catégorie pour qu'un gros cache ne tronque jamais les autres. */
+const CAT_BUDGET_MS = 15_000;
 const TOP_ITEMS = 50;
 
 const MAC_TRASH_FDA =
@@ -113,6 +114,7 @@ async function measureCategory(def: CategoryDef, h: MeasureHooks): Promise<Measu
       },
       onFile: async (p, st, top, depth) => {
         if (excluded.has(key(p))) return;
+        if (loc.filePattern && !loc.filePattern.test(baseName(p))) return;
         if (isRecycle && depth === 0 && baseName(p).startsWith('$I')) {
           const info = await readRecycleInfo(p);
           if (info) recycleInfo.set(key(joinChild(root, '$R' + baseName(p).slice(2))), info);
@@ -162,7 +164,6 @@ export async function scanCleanupCategories(ctx: ServiceContext): Promise<{ scan
   const settings = await ctx.settings();
   const ids = platformCategories();
   const limiter = new Limiter(48);
-  const deadline = Date.now() + SCAN_BUDGET_MS;
   const progress = throttledProgress(ctx);
   const cacheItems = new Map<string, CachedItem>();
   let bytesFound = 0;
@@ -192,7 +193,7 @@ export async function scanCleanupCategories(ctx: ServiceContext): Promise<{ scan
     if (ctx.signal.aborted) return empty({});
     try {
       const m = await measureCategory(def, {
-        signal: ctx.signal, limiter, deadline,
+        signal: ctx.signal, limiter, deadline: Date.now() + CAT_BUDGET_MS,
         onFile: (p, size) => {
           bytesFound += size;
           visited++;
@@ -244,7 +245,7 @@ const DAY = 24 * 3600 * 1000;
 async function cleanPermanent(def: CategoryDef, userExcluded: Set<string>, ctx: ServiceContext, t: Tally, onProgress: (p: string) => void): Promise<boolean> {
   const limiter = new Limiter(16);
   let needsAdmin = false;
-  const minAge = Math.max(def.minAgeMs, DAY); // règle des 24 h pour TOUTE catégorie permanente
+  const minAge = Math.max(0, def.minAgeMs); // 24 h sur les temporaires génériques, 0 sur les caches dédiés
   for (const loc of def.locations) {
     if (ctx.signal.aborted) break;
     if (userExcluded.has(key(loc.root))) continue;
@@ -269,6 +270,7 @@ async function cleanPermanent(def: CategoryDef, userExcluded: Set<string>, ctx: 
       onFile: (p) =>
         limiter.run(async () => {
           if (excluded.has(key(p)) || ctx.signal.aborted) return;
+          if (loc.filePattern && !loc.filePattern.test(baseName(p))) return;
           const r = await unlinkFileChecked(p, roots, minAge);
           switch (r.kind) {
             case 'deleted':

@@ -1,13 +1,24 @@
 /** Écran « Nettoyage » : catégories du Smart Scan, détail par élément, second avis IA, nettoyage confirmé. */
 import { useMemo, useState } from 'react';
-import type { AiReviewItem, AiVerdict, AiVerdictKind, CleanCategory, CleanResult, DeleteMode } from '../../../../shared/types';
+import type {
+  AdminCleanResult,
+  AiReviewItem,
+  AiVerdict,
+  AiVerdictKind,
+  CleanCategory,
+  CleanResult,
+  DeleteMode,
+  RunningCacheApp,
+} from '../../../../shared/types';
+import { call, errorMessage } from '../../api';
 import { AiAssistant } from '../../components/AiAssistant';
 import { ConfirmDialog } from '../../components/Dialog';
 import { Icon } from '../../components/icons';
-import { Badge, Button, Capsule, CheckMark, EmptyState, ProgressBar, ScreenHead, VerdictChip } from '../../components/ui';
+import { Badge, Button, Capsule, CheckMark, EmptyState, ProgressBar, ScreenHead, Spinner, VerdictChip } from '../../components/ui';
 import { bytesParts, formatBytes, formatCount, formatRelative, plural } from '../../lib/format';
 import { useStore } from '../../state/createStore';
 import {
+  appStore,
   cancelSmartScan,
   cleanSelected,
   progressStore,
@@ -49,12 +60,18 @@ function categoryVerdict(c: CleanCategory, verdicts: Record<string, AiVerdict>):
 }
 
 export function CleanupScreen() {
+  const { info } = useStore(appStore);
   const scan = useStore(scanStore);
   const { settings } = useStore(settingsStore);
   const { verdicts } = useStore(verdictStore);
   const { last: progress } = useStore(progressStore);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [confirm, setConfirm] = useState(false);
+  const [runningApps, setRunningApps] = useState<RunningCacheApp[]>([]);
+  const [closeAppsBefore, setCloseAppsBefore] = useState(false);
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [includeDism, setIncludeDism] = useState(false);
+  const [adminResult, setAdminResult] = useState<AdminCleanResult | null>(null);
 
   const { result, selected, excluded, status } = scan;
   const total = selectedBytes(scan);
@@ -125,10 +142,40 @@ export function CleanupScreen() {
   const binBytes = byMode('empty-bin').reduce((a, c) => a + categoryBytes(c, excluded), 0);
   const adminCats = chosen.filter((c) => c.requiresAdmin);
 
-  const startClean = () => {
+  const isWin = info?.platform === 'win32';
+  const startClean = async () => {
     if (chosen.length === 0 || cleaning) return;
-    if (settings?.confirmBeforeClean === false) void cleanSelected();
+    const running = await call('clean:running-apps', chosen.map((c) => c.id)).catch(() => [] as RunningCacheApp[]);
+    setRunningApps(running);
+    setCloseAppsBefore(false);
+    if (settings?.confirmBeforeClean === false && running.length === 0) void cleanSelected();
     else setConfirm(true);
+  };
+
+  const executeClean = async () => {
+    setConfirm(false);
+    if (closeAppsBefore && runningApps.length > 0) {
+      await call('clean:close-apps', runningApps.map((a) => a.processName)).catch(() => undefined);
+    }
+    await cleanSelected();
+  };
+
+  const runAdminCleanup = async () => {
+    if (adminBusy) return;
+    setAdminBusy(true);
+    setAdminResult(null);
+    try {
+      const adminIds = (result?.categories ?? [])
+        .filter((c) => c.requiresAdmin || c.id === 'crash-dumps' || c.id === 'app-cache')
+        .map((c) => c.id);
+      const res = await call('clean:run-admin', { categoryIds: adminIds, includeDism });
+      setAdminResult(res);
+      if (res.ok) void runSmartScan();
+    } catch (e) {
+      setAdminResult({ ok: false, freedBytes: 0, message: errorMessage(e) });
+    } finally {
+      setAdminBusy(false);
+    }
   };
 
   const cleanP = progress?.task === 'clean' ? progress : null;
@@ -147,7 +194,7 @@ export function CleanupScreen() {
                 <small> {totalUnit}</small>
               </span>
             </div>
-            <Capsule onClick={startClean} disabled={chosen.length === 0 || cleaning || status === 'scanning'}>
+            <Capsule onClick={() => void startClean()} disabled={chosen.length === 0 || cleaning || status === 'scanning'}>
               {cleaning ? 'Nettoyage…' : 'Nettoyer'}
             </Capsule>
           </>
@@ -190,8 +237,8 @@ export function CleanupScreen() {
           <p className="cu-foot small">
             <Icon name="info" size={16} />
             <span>
-              Les caches et fichiers temporaires sont supprimés définitivement (ils se régénèrent). Vos fichiers personnels vont toujours à la
-              Corbeille. Les fichiers temporaires modifiés il y a moins de 24 h sont conservés.
+              Les caches dédiés sont nettoyés immédiatement (ils se régénèrent) ; les fichiers temporaires génériques modifiés il y a moins de 24 h
+              sont conservés. Vos fichiers personnels vont toujours à la Corbeille.
             </span>
           </p>
         </div>
@@ -201,6 +248,35 @@ export function CleanupScreen() {
             <AiAssistant items={aiItems} compact />
           ) : (
             <p className="small cu-side-empty">Sélectionnez des catégories pour demander un second avis à l'assistant.</p>
+          )}
+          {isWin && (
+            <section className="panel cu-admin-card" aria-label="Nettoyage système administrateur">
+              <div className="cu-admin-head">
+                <Icon name="shield" size={16} />
+                <span className="cu-admin-title">Nettoyage approfondi (Admin)</span>
+              </div>
+              <p className="small">
+                Nettoie en une seule invite UAC les dossiers système (Windows\Temp, Windows Update, Delivery Optimization, journaux CBS/DISM,
+                Minidump, installeurs NVIDIA).
+              </p>
+              <label className="cu-admin-opt small">
+                <input type="checkbox" checked={includeDism} disabled={adminBusy} onChange={(e) => setIncludeDism(e.target.checked)} />
+                <span>Inclure WinSxS (DISM · peut libérer plusieurs Go, plus long)</span>
+              </label>
+              <div className="cu-admin-actions">
+                <Button small variant="solid" icon="lock" disabled={adminBusy || cleaning} onClick={() => void runAdminCleanup()}>
+                  {adminBusy ? 'Nettoyage Admin…' : 'Nettoyer en administrateur'}
+                </Button>
+                {adminBusy && <Spinner />}
+              </div>
+              {adminResult && (
+                <p className={`small cu-admin-msg ${adminResult.ok ? 'ok' : 'bad'}`} role="status">
+                  {adminResult.ok
+                    ? `${adminResult.message}${adminResult.freedBytes > 0 ? ` (${formatBytes(adminResult.freedBytes)} libérés)` : ''}`
+                    : adminResult.message}
+                </p>
+              )}
+            </section>
           )}
           <p className="small cu-side-meta">
             Analyse {formatRelative(result.scannedAt)} ·{' '}
@@ -214,12 +290,9 @@ export function CleanupScreen() {
       <ConfirmDialog
         open={confirm}
         title={`Nettoyer ${formatBytes(total)} ?`}
-        confirmLabel="Nettoyer"
+        confirmLabel={closeAppsBefore && runningApps.length > 0 ? 'Fermer et nettoyer' : 'Nettoyer'}
         busy={cleaning}
-        onConfirm={() => {
-          setConfirm(false);
-          void cleanSelected();
-        }}
+        onConfirm={() => void executeClean()}
         onCancel={() => setConfirm(false)}
       >
         <ul className="cu-dlg">
@@ -248,9 +321,21 @@ export function CleanupScreen() {
             </li>
           )}
         </ul>
+        {runningApps.length > 0 && (
+          <div className="cu-dlg-running">
+            <p className="small">
+              <Icon name="warn" size={14} /> Applications ouvertes verrouillant une partie des caches :{' '}
+              <b>{runningApps.map((a) => a.label).join(', ')}</b>.
+            </p>
+            <label className="cu-admin-opt small">
+              <input type="checkbox" checked={closeAppsBefore} onChange={(e) => setCloseAppsBefore(e.target.checked)} />
+              <span>Fermer ces applications avant de nettoyer pour libérer 100 % de leurs caches</span>
+            </label>
+          </div>
+        )}
         {adminCats.length > 0 && (
           <p className="cu-dlg-note">
-            {adminCats.map((c) => c.label).join(', ')} : droits administrateur nécessaires, ces éléments pourront être ignorés.
+            {adminCats.map((c) => c.label).join(', ')} : droits administrateur nécessaires (utilisez « Nettoyage approfondi (Admin) » à droite).
           </p>
         )}
         <p className="cu-dlg-note">Les fichiers verrouillés ou en cours d'utilisation sont ignorés sans erreur.</p>

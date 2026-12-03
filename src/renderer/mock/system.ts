@@ -163,6 +163,24 @@ export function createSystemMocks(_ctx: MockContext): MockHandlers {
       installed = installed.filter((a) => a.id !== appId);
       return { started: true, removed: true, message: `${app.name} a été désinstallée par son désinstallateur officiel.` };
     },
+    'apps:leftovers': async (appName) => {
+      await delay(400);
+      return {
+        scanId: 'lo-demo',
+        items: [
+          {
+            id: 'loi-1',
+            name: appName,
+            path: `C:\\Users\\vous\\AppData\\Local\\${appName}`,
+            sizeBytes: 42 * MB,
+          },
+        ],
+      };
+    },
+    'apps:trash-leftovers': async (req) => {
+      await delay(300);
+      return { trashedCount: req.itemIds.length, freedBytes: req.itemIds.length * 42 * MB, failed: [] };
+    },
     'protection:report': async () => {
       await delay(700);
       return { ...protection, checkedAt: Date.now() };
